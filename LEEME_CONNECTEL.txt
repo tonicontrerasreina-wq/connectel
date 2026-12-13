@@ -1,0 +1,10 @@
+CONNECTEL - CODIGO FUENTE
+
+Este paquete contiene el codigo de la aplicacion Windows entregada como Connectel.exe, sus recursos, el motor de Telegram y las pruebas.
+
+Para compilar en Windows: instala Go 1.22 o posterior, abre PowerShell en esta carpeta y ejecuta:
+    go build -trimpath -ldflags '-H=windowsgui' -o Connectel.exe .
+
+El archivo rsrc_windows_amd64.syso contiene el icono para Windows de 64 bits. Se incluyen tdjson.dll, qrcode_bundle.zip y ea_library_reader.exe porque el ejecutable los integra al compilar. Consulta THIRD_PARTY_NOTICES.txt y QRCODE_LICENSE.txt para avisos de terceros.
+
+No se incluyen sesiones de Telegram, contrasenas ni datos personales de la biblioteca.

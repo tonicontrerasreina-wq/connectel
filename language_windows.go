@@ -1,0 +1,79 @@
+//go:build windows
+
+package main
+
+import (
+	"strings"
+	"sync/atomic"
+	"unsafe"
+)
+
+// Metadata workers read their language separately from mutable UI preferences.
+var metadataEnglish atomic.Bool
+
+var englishUI = strings.NewReplacer(
+	"Selecciona una plataforma para conectarla o consultar sus pasos.", "Choose a platform to connect it or see setup instructions.",
+	"Configura Connectel", "Set up Connectel",
+	"Elige tus plataformas. Selecciona un nombre para ver cómo conectarla.", "Choose your platforms. Select one to see how to connect it.",
+	"Ordenar juegos:", "Sort games:", "Idioma:", "Language:",
+	"Instalados primero", "Installed first", "No instalados primero", "Not installed first", "Tiempo de juego", "Play time", "Predeterminado", "Default", "Plataforma", "Platform", "Nombre", "Name",
+	"Cómo conectar ", "How to connect ", "Conectar ", "Connect ", "Reconectar ", "Reconnect ", "Activar ", "Enable ", "Actualizar biblioteca", "Refresh library", "Carpeta de descargas", "Downloads folder", "Diagnóstico", "Diagnostics", "Detectar ", "Detect ", "Sincronizar ", "Sync ",
+	"Desactivado", "Disabled", "✓ Activado", "✓ Enabled", "← Atrás", "← Back", "← Volver", "← Back", "← Juegos", "← Games", "· Inicio", "· Home", "Ajustes", "Settings", "Biblioteca", "Library", "Todos", "All",
+	"Cambiar perfil", "Change profile", "Elegir perfil", "Choose profile", "Buscar en otra carpeta", "Browse another folder", "Abrir instalador", "Open installer", "Descargar juego", "Download game", "Descargar", "Download", "Desinstalar", "Uninstall", "Instalar", "Install", "Jugar", "Play", "Ver archivos", "View files", "Guardar", "Save", "Cancelar", "Cancel", "Continuar", "Continue", "Reintentar", "Retry", "Volver", "Back",
+	"No instalados", "Not installed", "Instalado", "Installed", "Disponible", "Available", "Comprobando…", "Checking…", "Sincronizando…", "Syncing…", "archivos", "files", "juegos", "games", "No hay", "There are no", "Todavía no se han encontrado videojuegos.", "No games found yet.",
+	"VIDEOJUEGO", "GAME", "En tu biblioteca", "In your library", "Buscar en la biblioteca…", "Search your library…", "Buscando imágenes del juego…", "Searching for game images…", "No se han encontrado imágenes verificadas", "No verified images found", "Cargando imagen…", "Loading image…", "Reintentar búsqueda", "Retry search",
+	"Acerca del juego", "About the game", "TU BIBLIOTECA", "YOUR LIBRARY", "Buscar en Google", "Search Google", "Buscando la descripción y las imágenes automáticamente…", "Searching for the description and images…", "No se ha encontrado una ficha que coincida con este título. Puedes buscarlo en Google con el botón superior. Tus opciones de instalación y descarga siguen disponibles.", "No matching game details were found. You can search Google using the button above. Your install and download options are still available.",
+	"Configura tu API ID y API hash, inicia sesión con el QR y elige el chat y el tema. Si este PC ya tiene una sesión, Vault la reutiliza.", "Set up your API ID and API hash, sign in with the QR code, and choose the chat and topic. An existing session on this PC will be reused.",
+	"Abre Steam e inicia sesión en tu cuenta. Vault detecta la instalación y consulta los datos de la biblioteca disponibles.", "Open Steam and sign in. Connectel detects your installation and available library data.",
+	"Inicia sesión en la página de Epic. Cuando se abra la página con el código, copia el valor de authorizationCode sin las comillas. Pégalo aquí y pulsa Confirmar código de Epic.", "Sign in to Epic. On the code page, copy authorizationCode without quotation marks, paste it here, and confirm the Epic code.",
+	"Abre Ubisoft Connect, inicia sesión y entra en Biblioteca. Después pulsa Actualizar biblioteca.", "Open Ubisoft Connect, sign in and open your library. Then refresh the library.",
+	"Abre EA app con tu cuenta y pulsa Sincronizar EA app. Deja que EA cargue su biblioteca.", "Open EA app, sign in, and select Sync EA app. Wait for your library to load.",
+	"Instala tus videojuegos desde Microsoft Store o Xbox en Windows. Vault detecta las instalaciones compatibles.", "Install games from Microsoft Store or Xbox on Windows. Connectel detects compatible installations.",
+	"Abre el launcher oficial para que Vault detecte Java y Bedrock. Para jugar Java desde Vault, configura tu cuenta y tus instancias en Prism Launcher.", "Open the official launcher to detect Java and Bedrock. To play Java, set up your account and instances in Prism Launcher.",
+)
+
+func translateUI(s string) string {
+	if vaultPrefs.Language != "en" {
+		return s
+	}
+	return englishUI.Replace(s)
+}
+
+func chooseLanguage(bounds rect) {
+	menu, _, _ := user32.NewProc("CreatePopupMenu").Call()
+	if menu == 0 {
+		return
+	}
+	defer user32.NewProc("DestroyMenu").Call(menu)
+	for i, label := range []string{"Español", "English"} {
+		flags := uintptr(0)
+		if i == 0 && vaultPrefs.Language != "en" || i == 1 && vaultPrefs.Language == "en" {
+			flags = 8
+		}
+		user32.NewProc("AppendMenuW").Call(menu, flags, uintptr(i+1), uintptr(unsafe.Pointer(utf16(label))))
+	}
+	anchor := point{X: bounds.Left, Y: bounds.Bottom}
+	user32.NewProc("ClientToScreen").Call(mainHWND, uintptr(unsafe.Pointer(&anchor)))
+	chosen, _, _ := user32.NewProc("TrackPopupMenu").Call(menu, 0x100, intptr32(anchor.X), intptr32(anchor.Y), 0, mainHWND, 0)
+	if chosen != 1 && chosen != 2 {
+		return
+	}
+	next := vaultPrefs
+	next.Language = "es"
+	if chosen == 2 {
+		next.Language = "en"
+	}
+	if err := saveVaultPreferences(vaultPreferencesPath(), next); err != nil {
+		setActionResult(err, "")
+		return
+	}
+	vaultPrefs = next
+	metadataEnglish.Store(next.Language == "en")
+	for key, card := range staticGameCards {
+		card.surface.close()
+		delete(staticGameCards, key)
+	}
+	setCue(searchHWND, translateUI("Buscar en la biblioteca…"))
+	pInvalidateRect.Call(searchHWND, 0, 1)
+	pInvalidateRect.Call(mainHWND, 0, 0)
+}

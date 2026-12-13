@@ -1,0 +1,17 @@
+/Connectel*.exe
+!/ea_library_reader.exe
+/release/
+/installer-out/
+/audit_temp*/
+/smoke_temp/
+/update_probe/
+/__pycache__/
+*.pyc
+*.session
+*.session-journal
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+/.venv/
