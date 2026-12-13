@@ -171,3 +171,15 @@ func TestIndependentLocationsAndManualExecutable(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvedGamePathsAcceptCanonicalAncestorOnly(t *testing.T) {
+	root := filepath.Join(`C:\`, "temporary", "games")
+	canonical := filepath.Join(`D:\`, "canonical", "games")
+	path := filepath.Join(root, "Example", "game.exe")
+	if !pathResolvesUnderRoot(root, canonical, path, filepath.Join(canonical, "Example", "game.exe")) {
+		t.Fatal("rejected a canonicalized ancestor")
+	}
+	if pathResolvesUnderRoot(root, canonical, path, filepath.Join(`D:\`, "other", "game.exe")) {
+		t.Fatal("accepted a redirect outside the configured game tree")
+	}
+}

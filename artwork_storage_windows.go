@@ -42,8 +42,8 @@ func scheduleArtworkCleanup(dir string, added int) {
 // Only downloaded image blobs are expendable. Metadata and local files are
 // kept independently, even when they share the cache directory.
 func pruneArtwork(dir string, budget int64) {
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil || !strings.EqualFold(filepath.Clean(dir), filepath.Clean(resolved)) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return
 	}
 	entries, err := os.ReadDir(dir)

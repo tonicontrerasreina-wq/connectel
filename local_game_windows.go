@@ -149,6 +149,10 @@ func scanLocalGame(root, title string) localGameFiles {
 	if root == "" {
 		return localGameFiles{}
 	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return localGameFiles{}
+	}
 	var result localGameFiles
 	best, ties, installerCount := 0, 0, 0
 	var largest, runnerUp int64
@@ -177,7 +181,7 @@ func scanLocalGame(root, title string) localGameFiles {
 		rel, _ := filepath.Rel(root, path)
 		depth := strings.Count(rel, string(os.PathSeparator))
 		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil || !strings.EqualFold(filepath.Clean(resolved), filepath.Clean(path)) {
+		if err != nil || !pathResolvesUnderRoot(root, resolvedRoot, path, resolved) {
 			return nil
 		}
 		info, err := os.Stat(resolved)
@@ -233,6 +237,16 @@ func scanLocalGame(root, title string) localGameFiles {
 		result.setup = ""
 	}
 	return result
+}
+
+// Windows may canonicalize junctions in the ancestors of a configured root.
+// Allow that canonicalization, while rejecting redirects inside the game tree.
+func pathResolvesUnderRoot(root, resolvedRoot, path, resolved string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return strings.EqualFold(filepath.Clean(resolved), filepath.Clean(filepath.Join(resolvedRoot, rel)))
 }
 
 func detectLocalGame(title string, parents []string) localGameFiles {
@@ -295,7 +309,7 @@ func safeLocalGameRemoval(folder, title string, roots []string) bool {
 		return false
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil || !strings.EqualFold(filepath.Clean(abs), filepath.Clean(resolved)) {
+	if err != nil {
 		return false
 	}
 	info, err := os.Stat(abs)
@@ -311,11 +325,11 @@ func safeLocalGameRemoval(folder, title string, roots []string) bool {
 			continue
 		}
 		baseResolved, err := filepath.EvalSymlinks(base)
-		if err != nil || !strings.EqualFold(filepath.Clean(base), filepath.Clean(baseResolved)) {
+		if err != nil {
 			continue
 		}
 		rel, err := filepath.Rel(base, abs)
-		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel) {
+		if err == nil && rel != "." && pathResolvesUnderRoot(base, baseResolved, abs, resolved) {
 			return true
 		}
 	}
