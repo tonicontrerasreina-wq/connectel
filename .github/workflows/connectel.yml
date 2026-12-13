@@ -78,6 +78,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       UPDATE_SIGNING_KEY: ${{ secrets.CONNECTEL_UPDATE_SIGNING_KEY }}
+      CONNECTEL_AUTHENTICODE_PFX_B64: ${{ secrets.CONNECTEL_AUTHENTICODE_PFX_B64 }}
+      CONNECTEL_AUTHENTICODE_PASSWORD: ${{ secrets.CONNECTEL_AUTHENTICODE_PASSWORD }}
     steps:
       - name: Initialize SHA-256 Git repository
         shell: pwsh
@@ -94,6 +96,9 @@ jobs:
         with:
           name: connectel-windows-amd64
           path: build
+      - name: Sign executable when certificate is configured
+        shell: pwsh
+        run: .\scripts\firmar_windows.ps1 -FilePath .\build\Connectel.exe
       - name: Verify release version and signing key
         shell: pwsh
         run: |
@@ -125,6 +130,9 @@ jobs:
           if (-not (Test-Path $compiler)) { throw 'ISCC.exe missing' }
           & $compiler "/DAppVersion=$env:CONNECTEL_VERSION" installer\Connectel.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - name: Sign installer when certificate is configured
+        shell: pwsh
+        run: .\scripts\firmar_windows.ps1 -FilePath .\installer-out\ConnectelSetup.exe
       - name: Validate release assets
         shell: pwsh
         run: |
