@@ -23,6 +23,7 @@ El workflow no publica si falta la clave, falla una prueba o el paquete no coinc
 ## Límites actuales
 
 - Los binarios no tienen firma Authenticode de Windows. Hace falta un certificado de firma de código y configurar `signtool` en CI. La firma Ed25519 del manifiesto **no** equivale a Authenticode.
+- El workflow ya incluye la integración opcional de SignTool. Para futuras versiones, configura `CONNECTEL_AUTHENTICODE_PFX_B64` (PFX en base64) y `CONNECTEL_AUTHENTICODE_PASSWORD`. Si ambos están presentes, firma el EXE antes de generar su SHA-256 y firma el instalador antes de publicarlo; SignTool debe verificar ambos. Si faltan los dos, la Release se publica sin firma Authenticode y se declara explícitamente.
 - La instalación desde el Escritorio no puede cambiar retroactivamente la ruta de un ejecutable antiguo: el usuario instala una vez `ConnectelSetup.exe`. La biblioteca, sesiones y ajustes se conservan en su carpeta de usuario.
 - Si la comprobación de salud falla, el auxiliar intenta restaurar el ejecutable anterior y registra el motivo en `%LOCALAPPDATA%\Connectel\updates\ultimo-error.txt`. Si Windows impide la restauración, el archivo de respaldo permanece allí para recuperación manual.
 - La primera instalación del runtime Python necesita red; una versión nueva puede tardar en confirmar su arranque si debe preparar ese runtime.
