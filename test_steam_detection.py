@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory() as td:
         (850, 'Installed Demo', 'demo'),
         (860, 'Installed Playtest', 'beta'),
         (900, 'Owned Game', 'game'),
+        (950, 'Family Game', 'game'),
         (999, 'Portal (not owned)', 'game'),
         (570, 'Dota 2 (not owned)', 'game'),
     ]
@@ -110,6 +111,17 @@ with tempfile.TemporaryDirectory() as td:
     print('PASS: shared artwork does NOT imply membership in current account')
     print('PASS: account games/demos retained; hardware/software/tools/DLC filtered')
     print('PASS: account-local demo cache can supplement incomplete public profile')
+
+    # Steam's numeric Library directories represent titles in the loaded
+    # client, including family/private games absent from the public profile.
+    # Artwork files alone must still never add Portal or another unowned title.
+    assert scope['steam_library_appids'](root) == set()
+    (global_cache / '950').mkdir()
+    family, _ = scope['scan_steam_library']()
+    assert 950 in {int(row['source_id']) for row in family}
+    assert 999 not in {int(row['source_id']) for row in family}
+    (global_cache / '950').rmdir()
+    print('PASS: loaded Steam Library supplements private and Family-shared games')
 
     # A newly installed demo may have an appmanifest but no account app node
     # yet. The manifest is a candidate only: the appinfo type must be Demo.

@@ -42,7 +42,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.176.0"
+APP_VERSION = "4.177.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -1048,19 +1048,14 @@ def find_steam_dir():
 
 
 def steam_library_appids(steam_dir: Path):
-    """Best-effort local Steam app ids from cache + current account config."""
+    """IDs in Steam's loaded Library, excluding stale artwork image files."""
     cache = steam_dir / "appcache" / "librarycache"
     ids = set()
     if cache.is_dir():
         try:
             for entry in cache.iterdir():
-                name = entry.name
-                if name.isdigit():
-                    ids.add(int(name))
-                    continue
-                m = re.match(r"^(\d+)[_\.]", name)
-                if m:
-                    ids.add(int(m.group(1)))
+                if entry.is_dir() and entry.name.isdigit():
+                    ids.add(int(entry.name))
         except OSError:
             pass
     return ids
@@ -1254,6 +1249,8 @@ def steam_profile_library(steamid64: str):
         req = urllib.request.Request(url, headers={"User-Agent": f"TelegramVault/{APP_VERSION}"})
         with urllib.request.urlopen(req, timeout=20) as resp:
             raw = resp.read()
+            if b"<html" in raw[:512].lower() or b"<!doctype html" in raw[:512].lower():
+                return {}, "Steam Community devolvió HTML; se utiliza la biblioteca local"
         root = ET.fromstring(raw)
     except Exception as exc:
         return {}, f"Steam Community no respondió: {type(exc).__name__}"
@@ -1873,6 +1870,13 @@ def scan_steam_library():
         return [], "Abre Steam e inicia sesión para detectar tu biblioteca."
 
     local_names, local_msg = steam_local_library(steam_dir, installed, steamid64)
+    # Numeric directories represent the Library loaded by the current Steam
+    # client, including private and Family-shared games absent from the public
+    # profile. Artwork files are never used as ownership evidence.
+    client_ids = steam_library_appids(steam_dir) if steamid64 else set()
+    client_names, _, _ = steam_only_library_games(
+        steam_dir, {appid: local_names.get(appid) or (installed.get(appid) or {}).get("name", "")
+                    for appid in client_ids})
     account_cache_ids = steam_user_cache_appids(steam_dir, steamid64)
     hidden = steam_hidden_appids(steam_dir, steamid64)
     profile_names, profile_msg = steam_profile_library(steamid64)
@@ -1880,11 +1884,13 @@ def scan_steam_library():
     local_playtime = steam_account_playtime_minutes(steam_dir, steamid64)
     source_notes = [local_msg, profile_msg]
     if profile_names:
-        games_by_id, _, _ = steam_only_library_games(steam_dir, profile_names)
+        profile_games, _, _ = steam_only_library_games(steam_dir, profile_names)
+        games_by_id = {**client_names, **profile_games}
     else:
         previous = steam_load_current_snapshot(steamid64)
-        games_by_id = previous or dict(local_names)
-        source_notes.append("última biblioteca pública disponible" if previous else
+        games_by_id = client_names or previous or dict(local_names)
+        source_notes.append("biblioteca cargada en Steam" if client_names else
+                            "última biblioteca pública disponible" if previous else
                             "datos de la cuenta local; títulos de la biblioteca y del historial")
 
     # Apply this in both paths. A saved public snapshot must not hide demos
