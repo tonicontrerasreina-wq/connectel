@@ -981,6 +981,10 @@ func runNativeWindow() error {
 
 func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	switch message {
+	case 0x001c: // WM_ACTIVATEAPP
+		if wparam != 0 {
+			go apiPost("/api/providers/refresh", map[string]any{"pending_only": true}, nil)
+		}
 	case 0x007e: // WM_DISPLAYCHANGE
 		if appFullscreen.active {
 			if bounds, ok := appMonitorBounds(hwnd); ok {

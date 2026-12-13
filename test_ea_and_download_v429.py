@@ -51,6 +51,18 @@ class Client:
         progress_callback(len(self.data), len(self.data))
 
 class EAAndDownloadTests(unittest.TestCase):
+    def test_ea_content_id_comes_from_installer_metadata(self):
+        with tempfile.TemporaryDirectory() as td:
+            game = Path(td)
+            meta = game / '__Installer'
+            meta.mkdir()
+            (meta / 'installerdata.xml').write_text(
+                '<Installer><contentIDs><contentID>EA.CONTENT-42</contentID></contentIDs></Installer>',
+                encoding='utf-8',
+            )
+            self.assertEqual(app._ea_installer_content_id(game), 'EA.CONTENT-42')
+            self.assertEqual(app._ea_game_record('Example', str(game))['content_id'], 'EA.CONTENT-42')
+
     def test_ea_without_visible_library_or_cached_titles_keeps_staged_game(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -1,5 +1,6 @@
 """Regression coverage for topic isolation and explicit launcher actions."""
 
+import json
 import sys
 import tempfile
 import threading
@@ -159,4 +160,47 @@ class LauncherActionsTests(unittest.TestCase):
                 self.backend.provider_action("steam", "123", "", "play")
             with self.assertRaises(ValueError):
                 self.backend.provider_action("steam", "0", "", "uninstall")
+            open_uri.assert_not_called()
+
+    def test_ea_install_uses_real_content_id_and_falls_back_without_one(self):
+        self.backend.provider_games['ea'] = [{
+            'source_id': 'library:internal', 'name': 'Example Game',
+            'content_id': 'EA.CONTENT-42', 'installed': False,
+        }]
+        with (patch.object(app, 'open_launcher_uri') as open_uri,
+              patch.object(app, 'open_ea_app_library') as open_library,
+              patch.object(app.threading, 'Thread')):
+            self.backend.provider_action('ea', 'library:internal', '', 'install')
+            open_uri.assert_called_once_with('origin2://game/launch?offerIds=EA.CONTENT-42&autoDownload=1')
+            open_library.assert_not_called()
+            self.backend.provider_games['ea'][0]['content_id'] = ''
+            self.backend.provider_action('ea', 'library:internal', '', 'install')
+            open_library.assert_called_once()
+
+    def test_ea_uninstall_runs_registered_command_for_selected_game(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.backend.provider_games['ea'] = [{
+                'source_id': 'ea:internal', 'name': 'Example Game',
+                'installed': True, 'install_path': folder,
+            }]
+            command = '"C:\\Games\\Example Game\\uninstall.exe" /remove'
+            with (patch.object(app, 'APP_DIR', Path(folder)),
+                  patch.object(app, 'registered_game_uninstaller', return_value=command) as lookup,
+                  patch.object(app, 'shell_execute_command_line') as execute,
+                  patch.object(app.threading, 'Thread')):
+                self.backend.provider_action('ea', 'ea:internal', '', 'uninstall')
+            lookup.assert_called_once()
+            execute.assert_called_once_with(command)
+            self.assertEqual(json.loads((Path(folder) / 'ea_library_titles.json').read_text(encoding='utf-8')), ['Example Game'])
+
+    def test_epic_uninstall_never_uses_installer_uri(self):
+        command = '"C:\\Games\\Example\\uninstall.exe" /remove'
+        with (patch.object(app, 'provider_installed_state', return_value=True),
+              patch.object(app, 'epic_installed_games', return_value={}),
+              patch.object(app, 'registered_game_uninstaller', return_value=command),
+              patch.object(app, 'shell_execute_command_line') as execute,
+              patch.object(app, 'open_launcher_uri') as open_uri,
+              patch.object(app.threading, 'Thread')):
+            self.backend.provider_action('epic', 'ns:cat', '', 'uninstall')
+            execute.assert_called_once_with(command)
             open_uri.assert_not_called()

@@ -42,7 +42,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.175.0"
+APP_VERSION = "4.176.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -2507,6 +2507,57 @@ def shell_execute_command_line(command: str):
     if code <= 32:
         raise RuntimeError(f"Windows no pudo abrir el desinstalador (código {code}).")
 
+
+def registered_game_uninstaller(game):
+    """Find one unambiguous per-game Windows uninstaller, never a launcher entry."""
+    if winreg is None:
+        return ""
+    name = normalize_text(str(game.get("name") or ""))
+    path = str(game.get("install_path") or "").strip().strip('"')
+    target_path = os.path.normcase(os.path.normpath(os.path.expandvars(path))) if path else ""
+    if not name:
+        return ""
+    matches = set()
+    roots = (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    )
+    views = {0, getattr(winreg, "KEY_WOW64_32KEY", 0), getattr(winreg, "KEY_WOW64_64KEY", 0)}
+    for hive, root in roots:
+        for view in views:
+            try:
+                parent = winreg.OpenKey(hive, root, 0, winreg.KEY_READ | view)
+            except OSError:
+                continue
+            with parent:
+                for index in range(6000):
+                    try:
+                        subkey = winreg.EnumKey(parent, index)
+                    except OSError:
+                        break
+                    try:
+                        entry = winreg.OpenKey(parent, subkey, 0, winreg.KEY_READ | view)
+                    except OSError:
+                        continue
+                    with entry:
+                        def value(key):
+                            try:
+                                raw, _ = winreg.QueryValueEx(entry, key)
+                                return raw.strip() if isinstance(raw, str) else ""
+                            except OSError:
+                                return ""
+                        display = value("DisplayName")
+                        if normalize_text(display) != name:
+                            continue
+                        location = value("InstallLocation").strip('"')
+                        if target_path and location and os.path.normcase(os.path.normpath(os.path.expandvars(location))) != target_path:
+                            continue
+                        command = value("UninstallString")
+                        if command:
+                            matches.add(command)
+    return next(iter(matches)) if len(matches) == 1 else ""
+
 def ubisoft_installed_registry_titles():
     """Get names for actually registered Ubisoft titles without an ID/name list.
 
@@ -3473,6 +3524,23 @@ def _ea_installer_title(install_dir: Path) -> str:
     return ""
 
 
+def _ea_installer_content_id(install_dir: Path) -> str:
+    """Use EA's own installer metadata, never a Connectel library identity."""
+    path = install_dir / "__Installer" / "installerdata.xml"
+    try:
+        if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+            return ""
+        root = ET.fromstring(path.read_bytes())
+        for element in root.iter():
+            if element.tag.rsplit("}", 1)[-1].casefold() == "contentid":
+                value = (element.text or "").strip()
+                if re.fullmatch(r"[A-Za-z0-9._:-]{2,180}", value):
+                    return value
+    except (OSError, ET.ParseError, ValueError):
+        pass
+    return ""
+
+
 def _ea_executable_exists(install_dir: Path) -> bool:
     """Check plausible game binaries, excluding installer/redistributable tools."""
     if not install_dir.is_dir():
@@ -3535,7 +3603,7 @@ def _ea_game_record(name: str, install_dir: str, product_id: str = "", source: s
     identity = hashlib.sha256((product_id + "\n" + normalized_path).encode("utf-8")).hexdigest()[:20]
     return {
         "key": f"ea:{identity}", "name": title, "source": "ea", "source_id": identity,
-        "launcher_id": product_id, "installed": has_binary and not has_staged,
+        "launcher_id": product_id, "content_id": _ea_installer_content_id(path), "installed": has_binary and not has_staged,
         "installing": has_staged or (has_meta and not has_binary), "install_path": str(path),
         "evidence": source + (" + installer metadata" if has_meta else " + game executable"),
         "file_count": 0, "total_size": 0, "part_count": 0, "min_part": None,
@@ -3859,7 +3927,7 @@ def scan_ea_library(titles=None):
     snapshot = APP_DIR / "ea_library_titles.json"
     # An empty accessibility read while an installation is being staged can
     # be a transient loading view. Preserve the last non-empty snapshot.
-    if titles is None or (not titles and any(g.get("installing") for g in games)):
+    if titles is None or not titles:
         previous = []
         for path in (snapshot, snapshot.with_suffix(snapshot.suffix + ".vault.bak")):
             try:
@@ -5685,11 +5753,16 @@ class TelegramBackend:
                     except Exception:
                         pass
 
-    def start_provider_refresh(self):
+    def start_provider_refresh(self, pending_only=False):
+        sources = None
+        if pending_only:
+            with self.state_lock:
+                sources = {item[0] for item in self.provider_watches}
+            if not sources:
+                return
         threading.Thread(
-            target=lambda: self.refresh_providers(reason="manual"),
-            name="game-providers-refresh",
-            daemon=True,
+            target=lambda: self.refresh_providers(sources=sources, reason="return" if pending_only else "manual"),
+            name="game-providers-refresh", daemon=True,
         ).start()
 
     def start_ea_sync(self):
@@ -5744,8 +5817,37 @@ class TelegramBackend:
         # the UI can flip Install/Uninstall without repeatedly hitting store APIs.
         try:
             deadline = time.time() + (24 * 60 * 60 if expected else 15 * 60)
+            ea_fallback_at = time.time() + 15.0
             while time.time() < deadline:
                 try:
+                    if source == "ea":
+                        with self.state_lock:
+                            game = next((dict(g) for g in self.provider_games.get("ea", [])
+                                         if str(g.get("source_id")) == source_id), None)
+                        if game is None:
+                            return
+                        directory = str(game.get("install_path") or "")
+                        if directory:
+                            folder = Path(directory)
+                            staged = _ea_has_staged_files(folder)
+                            state = _ea_executable_exists(folder) and not staged
+                            self._set_provider_installed(source, source_id, state, staged if expected else None)
+                            if state == expected:
+                                return
+                            if expected and not staged and game.get("content_id") and time.time() >= ea_fallback_at:
+                                open_ea_app_library()
+                                ea_fallback_at = float("inf")
+                        else:
+                            # The EA accessibility library exposes titles but no
+                            # content ID or install path. Rescan to discover a new
+                            # verified installation without inventing its state.
+                            games, message = scan_ea_library(_ea_visible_library())
+                            self._apply_provider_result("ea", games, message)
+                            if any(_ea_title_key(g.get("name")) == _ea_title_key(game.get("name"))
+                                   and g.get("installed") for g in games):
+                                return
+                        time.sleep(5.0)
+                        continue
                     items = epic_installed_games(include_incomplete=True) if expected and source == "epic" else None
                     state = (provider_installed_state(source, source_id, launcher_id, items)
                              if items is not None else provider_installed_state(source, source_id, launcher_id))
@@ -5768,7 +5870,7 @@ class TelegramBackend:
                             return
                 except Exception:
                     log(f"provider state watcher failed for {source}:{source_id}:\n" + traceback.format_exc())
-                time.sleep(3.0)
+                time.sleep(5.0)
         finally:
             with self.state_lock:
                 self.provider_watches.discard(watch_key)
@@ -5794,9 +5896,25 @@ class TelegramBackend:
             return {"ok": True, "launched": True, "message": "Abriendo Minecraft Launcher…" if source == "minecraft" and source_id == "java" else "Abriendo el juego…"}
         if source == "ea":
             if action == "install":
-                open_ea_app_library(minimized=True)
-                self.start_ea_sync()
-                return {"ok": True, "message": f"EA app abierta: selecciona {game['name']} en su biblioteca para instalarlo."}
+                content_id = str(game.get("content_id") or "").strip()
+                if content_id and re.fullmatch(r"[A-Za-z0-9._:-]{2,180}", content_id):
+                    try:
+                        open_launcher_uri("origin2://game/launch?" + urlencode({"offerIds": content_id, "autoDownload": "1"}))
+                        message = "EA app ha recibido la orden de instalación."
+                    except RuntimeError:
+                        open_ea_app_library()
+                        message = f"Selecciona {game['name']} en EA app para instalarlo."
+                else:
+                    open_ea_app_library()
+                    message = f"Selecciona {game['name']} en EA app para instalarlo."
+                watch_key = (source, source_id, action)
+                with self.state_lock:
+                    if watch_key not in self.provider_watches:
+                        self.provider_watches.add(watch_key)
+                        threading.Thread(target=self._watch_provider_state,
+                                         args=(source, source_id, launcher_id, True, watch_key),
+                                         name="ea-install-watch", daemon=True).start()
+                return {"ok": True, "message": message}
             install_path = game.get("install_path")
             if not game.get("installed") or not install_path or not Path(install_path).is_dir():
                 raise RuntimeError("La instalación de EA ya no está disponible. Pulsa Actualizar.")
@@ -5811,12 +5929,32 @@ class TelegramBackend:
                 launcher = _ea_launcher_path() if not _ea_app_running() else None
                 return {"ok": True, "launch_ea_exe": str(binary),
                         "launch_ea_launcher": str(launcher) if launcher else "", "message": "Iniciando el juego…"}
-            commands = list(dict.fromkeys(_ea_uninstall_records(install_path)))
-            if len(commands) == 1:
-                shell_execute_command_line(commands[0])
-                return {"ok": True, "message": "Continúa con el desinstalador de EA."}
-            open_launcher_uri("ms-settings:appsfeatures")
-            return {"ok": True, "message": f"Busca {game['name']} en Aplicaciones instaladas de Windows."}
+            command = registered_game_uninstaller(game)
+            if command:
+                shell_execute_command_line(command)
+                message = "Continúa con el desinstalador de EA."
+            else:
+                open_ea_app_library()
+                message = f"En EA app, abre Gestionar en {game['name']} y elige Desinstalar."
+            # A previously installed title must remain in the library after
+            # its folder disappears, even when EA temporarily returns no titles.
+            snapshot = APP_DIR / "ea_library_titles.json"
+            try:
+                titles = json.loads(snapshot.read_text(encoding="utf-8"))
+                if not isinstance(titles, list):
+                    titles = []
+            except (OSError, ValueError):
+                titles = []
+            if _ea_title_key(game["name"]) not in {_ea_title_key(t) for t in titles if isinstance(t, str)}:
+                _atomic_write_json(snapshot, titles + [game["name"]])
+            watch_key = (source, source_id, action)
+            with self.state_lock:
+                if watch_key not in self.provider_watches:
+                    self.provider_watches.add(watch_key)
+                    threading.Thread(target=self._watch_provider_state,
+                                     args=(source, source_id, launcher_id, False, watch_key),
+                                     name="ea-uninstall-watch", daemon=True).start()
+            return {"ok": True, "message": message}
 
         # One consistent snapshot prevents repeated disk scans and keeps the
         # installation check, launcher ID and game directory in agreement.
@@ -5866,7 +6004,14 @@ class TelegramBackend:
                 local = _epic_local_manifest_for(source_id, launcher_id, epic_items)
                 return {"ok": True, "launch_epic_uri": epic_game_uri(source_id, launcher_id, action, epic_items),
                         "launch_epic_dir": str((local or {}).get("path") or "")}
-            epic_open_game(source_id, launcher_id, action, epic_items)
+            if action == "uninstall":
+                command = registered_game_uninstaller(game)
+                if command:
+                    shell_execute_command_line(command)
+                else:
+                    open_launcher_uri("com.epicgames.launcher://apps")
+            else:
+                epic_open_game(source_id, launcher_id, action, epic_items)
 
         if action != "play":
             watch_key = (source, source_id, action)
@@ -6731,7 +6876,10 @@ class Handler(BaseHTTPRequestHandler):
                 b.complete_epic_auth(body.get("code", ""))
                 self._json({"ok": True})
             elif parsed.path == "/api/providers/refresh":
-                b.start_provider_refresh()
+                if body.get("pending_only"):
+                    b.start_provider_refresh(pending_only=True)
+                else:
+                    b.start_provider_refresh()
                 self._json({"ok": True})
             elif parsed.path == "/api/providers/ea/sync":
                 b.start_ea_sync()
