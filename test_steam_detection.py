@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory() as td:
         (860, 'Installed Playtest', 'beta'),
         (900, 'Owned Game', 'game'),
         (950, 'Family Game', 'game'),
+        (480, 'Spacewar', 'game'),
         (999, 'Portal (not owned)', 'game'),
         (570, 'Dota 2 (not owned)', 'game'),
     ]
@@ -97,7 +98,7 @@ with tempfile.TemporaryDirectory() as td:
     scope['find_steam_dir'] = lambda: root
     scope['steam_current_steamid64'] = lambda directory: '76561198000000000'
     scope['steam_installed_games'] = lambda directory: {700: {'name': 'Installed Game', 'path': 'C:/Steam/700'}, 999: {'name': 'Portal (not owned)', 'path': 'C:/Steam/999'}}
-    scope['steam_profile_library'] = lambda expected_steamid: ({100: 'My Game', 200: 'My Demo', 700: 'Installed Game', 800: 'New Demo', 900: 'Owned Game', 400: 'Unsupported Software'}, 'public profile')
+    scope['steam_profile_library'] = lambda expected_steamid: ({100: 'My Game', 200: 'My Demo', 700: 'Installed Game', 800: 'New Demo', 900: 'Owned Game', 400: 'Unsupported Software', 480: 'Spacewar'}, 'public profile')
     scope['steam_hidden_appids'] = lambda directory, sid: set()
     scope['STEAM_LIBRARY_SNAPSHOT_PATH'] = root / 'snapshot.json'
 
@@ -106,25 +107,23 @@ with tempfile.TemporaryDirectory() as td:
     assert 900 not in active_apps and 900 not in scope['steam_installed_games'](root)
     scanned, status = scope['scan_steam_library']()
     assert {int(row['source_id']) for row in scanned} == {100, 200, 700, 800, 900}, scanned
-    assert not any(i in {999, 570, 400, 300, 500, 600} for i in {int(g['source_id']) for g in scanned})
+    assert not any(i in {999, 570, 400, 300, 500, 600, 480} for i in {int(g['source_id']) for g in scanned})
     assert any(row['installed'] for row in scanned if int(row['source_id']) == 700)
     print('PASS: shared artwork does NOT imply membership in current account')
     print('PASS: account games/demos retained; hardware/software/tools/DLC filtered')
     print('PASS: account-local demo cache can supplement incomplete public profile')
 
-    # Steam's numeric Library directories represent titles in the loaded
-    # client, including family/private games absent from the public profile.
-    # Artwork files alone must still never add Portal or another unowned title.
+    # Numbered image-cache directories can survive account switches, removed
+    # licenses and Store visits. They must not add games to the active account.
     assert scope['steam_library_appids'](root) == set()
     (global_cache / '950').mkdir()
     family, _ = scope['scan_steam_library']()
-    assert 950 in {int(row['source_id']) for row in family}
+    assert 950 not in {int(row['source_id']) for row in family}
     assert 999 not in {int(row['source_id']) for row in family}
     (global_cache / '950').rmdir()
-    print('PASS: loaded Steam Library supplements private and Family-shared games')
+    print('PASS: numbered Steam artwork cache does not confer ownership')
 
-    # A newly installed demo may have an appmanifest but no account app node
-    # yet. The manifest is a candidate only: the appinfo type must be Demo.
+    # Even installed demos may belong to another account on a shared PC.
     original_installed = scope['steam_installed_games']
     scope['steam_installed_games'] = lambda directory: {
         **original_installed(directory),
@@ -132,11 +131,19 @@ with tempfile.TemporaryDirectory() as td:
         860: {'name': 'Installed Playtest', 'path': 'C:/Steam/860'},
     }
     with_installed_demo, _ = scope['scan_steam_library']()
-    assert 850 in {int(g['source_id']) for g in with_installed_demo}
-    assert 860 in {int(g['source_id']) for g in with_installed_demo}
+    assert 850 not in {int(g['source_id']) for g in with_installed_demo}
+    assert 860 not in {int(g['source_id']) for g in with_installed_demo}
     assert 999 not in {int(g['source_id']) for g in with_installed_demo}
     scope['steam_installed_games'] = original_installed
-    print('PASS: installed demos/playtests without account metadata are detected; other installed games stay excluded')
+    print('PASS: machine-wide install manifests cannot add another account’s demos or games')
+
+    # A previous release saved cache-derived games in snapshots. Invalidate
+    # that unverified format even when the account number matches.
+    scope['STEAM_LIBRARY_SNAPSHOT_PATH'].write_text(json.dumps({
+        'account': '76561198000000000', 'games': {'950': 'Family Game', '999': 'Portal (not owned)'}
+    }), encoding='utf-8')
+    assert scope['steam_load_current_snapshot']('76561198000000000') == {}
+    print('PASS: snapshots from the cache-based release are invalidated')
 
     # A removed full game MUST NOT be resurrected by licenses, installed
     # manifests, personal app nodes or a once-seen per-user library cache.

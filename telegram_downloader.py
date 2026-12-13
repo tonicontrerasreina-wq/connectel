@@ -42,7 +42,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.177.0"
+APP_VERSION = "4.178.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -1676,6 +1676,7 @@ def steam_save_current_snapshot(steamid64: str, games: dict):
         data = {
             "account": steamid64,
             "updated": int(time.time()),
+            "source": "steam_profile",
             "games": {str(appid): str(name) for appid, name in games.items()},
         }
         tmp = STEAM_LIBRARY_SNAPSHOT_PATH.with_suffix('.tmp')
@@ -1691,7 +1692,9 @@ def steam_load_current_snapshot(steamid64: str):
         return {}
     try:
         data = json.loads(STEAM_LIBRARY_SNAPSHOT_PATH.read_text(encoding="utf-8"))
-        if data.get("account") != steamid64:
+        # Older snapshots could include titles inferred from the machine-wide
+        # artwork cache. Their provenance cannot be checked after the fact.
+        if data.get("account") != steamid64 or data.get("source") != "steam_profile":
             return {}
         return {int(k): str(v) for k, v in data.get("games", {}).items()
                 if str(k).isdigit() and int(k) > 0 and v}
@@ -1700,7 +1703,7 @@ def steam_load_current_snapshot(steamid64: str):
 
 
 def steam_local_missing_demos(steam_dir: Path, local_names: dict, online_names: dict,
-                              account_cache_ids=(), installed_ids=()):
+                              account_cache_ids=()):
     """Recover account-scoped demos that owned-games endpoints often omit.
 
     Never use old metadata to resurrect *regular games* absent from a fresh
@@ -1709,7 +1712,7 @@ def steam_local_missing_demos(steam_dir: Path, local_names: dict, online_names: 
     # Steam's public games feed can omit demos and playtests, and its per-user Library cache
     # can contain a newly added demo before localconfig has an app node for it.
     # Cache entries are only candidates: require an explicit Demo type below.
-    extra = (set(local_names) | set(account_cache_ids) | set(installed_ids)) - set(online_names)
+    extra = (set(local_names) | set(account_cache_ids)) - set(online_names)
     if not extra:
         return {}
     appinfo = steam_dir / "appcache" / "appinfo.vdf"
@@ -1870,13 +1873,8 @@ def scan_steam_library():
         return [], "Abre Steam e inicia sesión para detectar tu biblioteca."
 
     local_names, local_msg = steam_local_library(steam_dir, installed, steamid64)
-    # Numeric directories represent the Library loaded by the current Steam
-    # client, including private and Family-shared games absent from the public
-    # profile. Artwork files are never used as ownership evidence.
-    client_ids = steam_library_appids(steam_dir) if steamid64 else set()
-    client_names, _, _ = steam_only_library_games(
-        steam_dir, {appid: local_names.get(appid) or (installed.get(appid) or {}).get("name", "")
-                    for appid in client_ids})
+    # appcache/librarycache is shared across accounts and retains Store visits.
+    # Neither its artwork nor its numbered directories prove account membership.
     account_cache_ids = steam_user_cache_appids(steam_dir, steamid64)
     hidden = steam_hidden_appids(steam_dir, steamid64)
     profile_names, profile_msg = steam_profile_library(steamid64)
@@ -1885,25 +1883,19 @@ def scan_steam_library():
     source_notes = [local_msg, profile_msg]
     if profile_names:
         profile_games, _, _ = steam_only_library_games(steam_dir, profile_names)
-        games_by_id = {**client_names, **profile_games}
+        games_by_id = profile_games
+        steam_save_current_snapshot(steamid64, profile_games)
     else:
         previous = steam_load_current_snapshot(steamid64)
-        games_by_id = client_names or previous or dict(local_names)
-        source_notes.append("biblioteca cargada en Steam" if client_names else
-                            "última biblioteca pública disponible" if previous else
+        games_by_id = previous or dict(local_names)
+        source_notes.append("última biblioteca pública disponible" if previous else
                             "datos de la cuenta local; títulos de la biblioteca y del historial")
 
     # Apply this in both paths. A saved public snapshot must not hide demos
     # added to Steam since the last successful network sync.
-    # An installed demo can have a manifest before Steam writes an app node or
-    # per-user Library cache entry. Validate its explicit Demo type; never use
-    # the manifest alone to add ordinary games from another signed-in account.
+    # A machine-wide install manifest can belong to a different Steam account.
     games_by_id.update(steam_local_missing_demos(
-        steam_dir, local_names, games_by_id, account_cache_ids,
-        installed.keys()))
-    if profile_names:
-        steam_save_current_snapshot(steamid64, games_by_id)
-
+        steam_dir, local_names, games_by_id, account_cache_ids))
     # Hidden apps are omitted from the normal Library even if still licensed.
     games_by_id = {appid: name for appid, name in games_by_id.items() if appid not in hidden}
     unresolved = {appid for appid, name in games_by_id.items() if not name}
