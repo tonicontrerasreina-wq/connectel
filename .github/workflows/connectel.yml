@@ -13,6 +13,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: git init --object-format=sha256 .
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.head_ref || github.ref }}
@@ -36,6 +39,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: git init --object-format=sha256 .
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.head_ref || github.ref }}
@@ -67,6 +73,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       UPDATE_SIGNING_KEY: ${{ secrets.CONNECTEL_UPDATE_SIGNING_KEY }}
     steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: git init --object-format=sha256 .
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
