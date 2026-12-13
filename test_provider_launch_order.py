@@ -48,13 +48,14 @@ class LaunchOrderTest(unittest.TestCase):
             self.assertEqual(result["launch_ea_launcher"], str(launcher))
             self.assertEqual(calls, [])
 
-    def test_ea_install_opens_the_launcher_minimized(self):
+    def test_ea_install_without_content_id_opens_the_library(self):
         backend = object.__new__(app.TelegramBackend)
         backend.state_lock = threading.RLock()
+        backend.provider_watches = set()
         backend.provider_games = {'ea':[{'source_id':'example','name':'Example'}]}
-        with patch.object(app, 'open_ea_app_library') as open_ea, patch.object(backend, 'start_ea_sync'):
+        with patch.object(app, 'open_ea_app_library') as open_ea, patch.object(app.threading, 'Thread'):
             backend.provider_action('ea','example','example','install')
-        open_ea.assert_called_once_with(minimized=True)
+        open_ea.assert_called_once_with()
 
     def test_epic_play_returns_silent_uri_without_starting_in_backend(self):
         backend = object.__new__(app.TelegramBackend)
