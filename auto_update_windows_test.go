@@ -138,12 +138,19 @@ func TestInterruptedUpdateResumesVerifiedRange(t *testing.T) {
 	if err := os.WriteFile(partial, asset[:5], 0600); err != nil {
 		t.Fatal(err)
 	}
-	path, err := downloadUpdate(context.Background(), server.Client(), m, dir)
+	var progress []int64
+	path, err := downloadUpdateWithProgress(context.Background(), server.Client(), m, dir, func(current, total int64) {
+		if total != m.Size { t.Fatalf("incorrect total: %d", total) }
+		progress = append(progress, current)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotRange != "bytes=5-" {
 		t.Fatalf("expected a resumed range, got %q", gotRange)
+	}
+	if len(progress) < 2 || progress[0] != 5 || progress[len(progress)-1] != m.Size {
+		t.Fatalf("incorrect resume progress: %v", progress)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != string(asset) {

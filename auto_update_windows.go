@@ -209,6 +209,28 @@ func fetchUpdateManifest(ctx context.Context, client *http.Client, manifestURL, 
 }
 
 func downloadUpdate(ctx context.Context, client *http.Client, m updateManifest, dir string) (string, error) {
+	return downloadUpdateWithProgress(ctx, client, m, dir, nil)
+}
+
+type updateProgressWriter struct {
+	writer io.Writer
+	current int64
+	total int64
+	last time.Time
+	onProgress func(int64, int64)
+}
+
+func (w *updateProgressWriter) Write(data []byte) (int, error) {
+	n, err := w.writer.Write(data)
+	w.current += int64(n)
+	if w.onProgress != nil && (w.current == w.total || time.Since(w.last) >= 250*time.Millisecond) {
+		w.last = time.Now()
+		w.onProgress(w.current, w.total)
+	}
+	return n, err
+}
+
+func downloadUpdateWithProgress(ctx context.Context, client *http.Client, m updateManifest, dir string, onProgress func(int64, int64)) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -229,6 +251,9 @@ func downloadUpdate(ctx context.Context, client *http.Client, m updateManifest, 
 		} else {
 			_ = os.Remove(partial)
 		}
+	}
+	if onProgress != nil && offset > 0 {
+		onProgress(offset, m.Size)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.URL, nil)
 	if err != nil {
@@ -275,7 +300,8 @@ func downloadUpdate(ctx context.Context, client *http.Client, m updateManifest, 
 			return "", hashErr
 		}
 	}
-	n, copyErr := io.Copy(io.MultiWriter(file, h), io.LimitReader(resp.Body, m.Size-offset+1))
+	progress := &updateProgressWriter{writer: io.MultiWriter(file, h), current: offset, total: m.Size, onProgress: onProgress}
+	n, copyErr := io.Copy(progress, io.LimitReader(resp.Body, m.Size-offset+1))
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if copyErr != nil {
@@ -325,7 +351,11 @@ func startAutomaticUpdateCheck() {
 		}
 		setUpdateState("downloading", "Descargando Connectel "+m.Version+"…")
 		dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "Connectel", "updates")
-		staged, err := downloadUpdate(ctx, client, m, dir)
+		staged, err := downloadUpdateWithProgress(ctx, client, m, dir, func(current, total int64) {
+			if total > 0 {
+				setUpdateState("downloading", fmt.Sprintf("Descargando Connectel %s: %d%%", m.Version, current*100/total))
+			}
+		})
 		if err != nil {
 			setUpdateState("error", "Actualizaciones: "+err.Error())
 			return
