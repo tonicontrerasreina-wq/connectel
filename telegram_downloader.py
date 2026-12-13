@@ -42,7 +42,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.179.0"
+APP_VERSION = "4.180.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -1048,7 +1048,7 @@ def find_steam_dir():
 
 
 def steam_library_appids(steam_dir: Path):
-    """IDs in Steam's loaded Library, excluding stale artwork image files."""
+    """Shared artwork-cache IDs; candidates only, never ownership proof."""
     cache = steam_dir / "appcache" / "librarycache"
     ids = set()
     if cache.is_dir():
@@ -1059,6 +1059,33 @@ def steam_library_appids(steam_dir: Path):
         except OSError:
             pass
     return ids
+
+
+def steam_new_library_appids(steam_dir: Path):
+    """New artwork directories created during this account's Steam session.
+
+    Existing shared cache directories are not ownership evidence. Windows
+    creation time lets us distinguish newly added library entries from old
+    free games and demos whose artwork Steam later refreshes in place.
+    """
+    if sys.platform != "win32":
+        return set()
+    try:
+        login_time = (steam_dir / "config" / "loginusers.vdf").stat().st_mtime
+    except OSError:
+        return set()
+    cache = steam_dir / "appcache" / "librarycache"
+    result = set()
+    try:
+        for entry in cache.iterdir():
+            if not entry.is_dir() or not entry.name.isdigit():
+                continue
+            created = entry.stat().st_ctime
+            if login_time - 60 <= created <= time.time() + 60:
+                result.add(int(entry.name))
+    except OSError:
+        pass
+    return result
 
 
 def _vdf_named_block(text: str, key: str):
@@ -1892,7 +1919,16 @@ def scan_steam_library():
 
     local_names, local_msg = steam_local_library(steam_dir, installed, steamid64)
     # appcache/librarycache is shared across accounts and retains Store visits.
-    # Neither its artwork nor its numbered directories prove account membership.
+    # Old cache folders can outlive a license or come from another account.
+    # Only folders first created during the current signed-in session are new
+    # candidates; appinfo must still classify them as games/demos.
+    client_games = {}
+    if steamid64:
+        recent_ids = steam_new_library_appids(steam_dir)
+        if recent_ids:
+            client_games, _, _ = steam_only_library_games(
+                steam_dir, {appid: (installed.get(appid) or {}).get("name", "")
+                            for appid in recent_ids})
     account_cache_ids = steam_user_cache_appids(steam_dir, steamid64)
     hidden = steam_hidden_appids(steam_dir, steamid64)
     profile_names, profile_msg = steam_profile_library(steamid64)
@@ -1901,8 +1937,8 @@ def scan_steam_library():
     source_notes = [local_msg, profile_msg]
     if profile_names:
         profile_games, _, _ = steam_only_library_games(steam_dir, profile_names)
-        games_by_id = profile_games
-        steam_save_current_snapshot(steamid64, profile_games)
+        games_by_id = {**profile_games, **client_games}
+        steam_save_current_snapshot(steamid64, games_by_id)
     else:
         previous = steam_load_current_snapshot(steamid64)
         removed = steam_load_snapshot_removed(steamid64)
@@ -1910,7 +1946,9 @@ def scan_steam_library():
         # license/app records gain new games. Merge only those records; keep
         # explicit online removals out of the offline fallback.
         games_by_id = {**previous, **{appid: name for appid, name in local_names.items()
-                                    if appid not in removed}}
+                                    if appid not in removed}, **client_games}
+        if client_games:
+            steam_save_current_snapshot(steamid64, games_by_id)
         source_notes.append("última biblioteca pública disponible" if previous else
                             "datos de la cuenta local; títulos de la biblioteca y del historial")
 

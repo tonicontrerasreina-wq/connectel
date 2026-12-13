@@ -8,6 +8,7 @@ import time
 import re
 import struct
 import tempfile
+import sys
 from urllib.parse import urlencode
 
 SOURCE = Path(__file__).with_name('telegram_downloader.py').read_text(encoding='utf8')
@@ -15,6 +16,7 @@ NAMES = {
     '_read_cstring', '_read_wstring', '_parse_binary_vdf', '_parse_binary_vdf_inline',
     'parse_steam_appinfo', 'steam_only_library_games', '_steam_library_game_allowed',
     'steam_library_appids', 'steam_local_library', 'scan_steam_library',
+    'steam_new_library_appids',
     'steam_account_last_played', 'steam_account_playtime_minutes',
     'steam_hidden_appids', 'steam_save_current_snapshot',
     'steam_load_current_snapshot', 'steam_load_snapshot_removed',
@@ -26,9 +28,11 @@ scope = {
     'Path': Path, 'struct': struct, 're': re, 'json': json, 'os': os, 'time': time,
     'STEAM_NON_LIBRARY_GAME_APPIDS': {480},
     'log': lambda msg: logging.warning(msg),
-    'urlencode': urlencode,
+    'urlencode': urlencode, 'sys': sys,
 }
 exec(compile(ast.Module(body=fns, type_ignores=[]), '<steam-scanner>', 'exec'), scope)
+real_new_library_appids = scope['steam_new_library_appids']
+scope['steam_new_library_appids'] = lambda directory: set()
 real_hidden = scope['steam_hidden_appids']
 
 
@@ -123,6 +127,29 @@ with tempfile.TemporaryDirectory() as td:
     assert 999 not in {int(row['source_id']) for row in family}
     (global_cache / '950').rmdir()
     print('PASS: numbered Steam artwork cache does not confer ownership')
+
+    # New artwork directories from the current Steam session can supply games
+    # that have not yet acquired account app nodes. Old folders remain ignored.
+    (global_cache / '950').mkdir()
+    scope['steam_new_library_appids'] = lambda directory: {950, 480}
+    live, _ = scope['scan_steam_library']()
+    assert 950 in {int(row['source_id']) for row in live}
+    assert 999 not in {int(row['source_id']) for row in live}
+    assert 480 not in {int(row['source_id']) for row in live}
+    scope['steam_new_library_appids'] = lambda directory: set()
+    (global_cache / '950').rmdir()
+    print('PASS: newly created Steam cache game is added; Spacewar stays excluded')
+
+    (root / 'config').mkdir()
+    login = root / 'config' / 'loginusers.vdf'
+    login.write_text('account', encoding='utf-8')
+    os.utime(login, (time.time() - 120, time.time() - 120))
+    (global_cache / '950').mkdir()
+    assert 950 in real_new_library_appids(root)
+    os.utime(login, (time.time() + 120, time.time() + 120))
+    assert 950 not in real_new_library_appids(root)
+    (global_cache / '950').rmdir()
+    print('PASS: cache creation is compared with the current Steam login')
 
     # Even installed demos may belong to another account on a shared PC.
     original_installed = scope['steam_installed_games']
