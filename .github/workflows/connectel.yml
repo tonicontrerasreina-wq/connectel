@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.head_ref || github.ref }}
+          clean: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -49,6 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.head_ref || github.ref }}
+          clean: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -83,6 +85,8 @@ jobs:
           git init --object-format=sha256 .
           git remote add origin https://github.com/${{ github.repository }}
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
