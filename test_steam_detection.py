@@ -17,7 +17,8 @@ NAMES = {
     'steam_library_appids', 'steam_local_library', 'scan_steam_library',
     'steam_account_last_played', 'steam_account_playtime_minutes',
     'steam_hidden_appids', 'steam_save_current_snapshot',
-    'steam_load_current_snapshot', 'steam_local_missing_demos', '_vdf_named_block',
+    'steam_load_current_snapshot', 'steam_load_snapshot_removed',
+    'steam_local_missing_demos', '_vdf_named_block',
 }
 tree = ast.parse(SOURCE)
 fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in NAMES]
@@ -144,6 +145,7 @@ with tempfile.TemporaryDirectory() as td:
     }), encoding='utf-8')
     assert scope['steam_load_current_snapshot']('76561198000000000') == {}
     print('PASS: snapshots from the cache-based release are invalidated')
+    scope['scan_steam_library']()  # establish a fresh, verified account snapshot
 
     # A removed full game MUST NOT be resurrected by licenses, installed
     # manifests, personal app nodes or a once-seen per-user library cache.
@@ -158,6 +160,16 @@ with tempfile.TemporaryDirectory() as td:
     offline, _ = scope['scan_steam_library']()
     assert {int(g['source_id']) for g in offline} == {200, 700, 800, 900}, offline
     print('PASS: removed game stays absent during offline fallback')
+
+    # A newly acquired account game can arrive in localconfig after the last
+    # successful public response. It must appear without reviving removed IDs.
+    active_apps.add(950)
+    active_license_ids.add(950)
+    added, _ = scope['scan_steam_library']()
+    assert {int(g['source_id']) for g in added} == {200, 700, 800, 900, 950}, added
+    active_apps.remove(950)
+    active_license_ids.remove(950)
+    print('PASS: new account game is merged with the offline snapshot')
 
     # Hidden local Steam Library games must disappear regardless of licenses.
     scope['steam_hidden_appids'] = lambda directory, sid: {700}

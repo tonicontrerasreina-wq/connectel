@@ -42,7 +42,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.178.0"
+APP_VERSION = "4.179.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -1673,11 +1673,16 @@ def steam_save_current_snapshot(steamid64: str, games: dict):
     if not steamid64 or not steamid64.isdigit():
         return
     try:
+        previous = steam_load_current_snapshot(steamid64)
+        removed = steam_load_snapshot_removed(steamid64)
+        removed.update(set(previous) - set(games))
+        removed.difference_update(games)
         data = {
             "account": steamid64,
             "updated": int(time.time()),
             "source": "steam_profile",
             "games": {str(appid): str(name) for appid, name in games.items()},
+            "removed": sorted(removed),
         }
         tmp = STEAM_LIBRARY_SNAPSHOT_PATH.with_suffix('.tmp')
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -1700,6 +1705,19 @@ def steam_load_current_snapshot(steamid64: str):
                 if str(k).isdigit() and int(k) > 0 and v}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
+
+
+def steam_load_snapshot_removed(steamid64: str):
+    """Titles explicitly absent from a newer account result stay absent offline."""
+    if not steamid64 or not steamid64.isdigit():
+        return set()
+    try:
+        data = json.loads(STEAM_LIBRARY_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+        if data.get("account") != steamid64 or data.get("source") != "steam_profile":
+            return set()
+        return {int(i) for i in data.get("removed", []) if str(i).isdigit() and int(i) > 0}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
 
 
 def steam_local_missing_demos(steam_dir: Path, local_names: dict, online_names: dict,
@@ -1887,7 +1905,12 @@ def scan_steam_library():
         steam_save_current_snapshot(steamid64, profile_games)
     else:
         previous = steam_load_current_snapshot(steamid64)
-        games_by_id = previous or dict(local_names)
+        removed = steam_load_snapshot_removed(steamid64)
+        # A saved public list can go stale while Steam's account-specific
+        # license/app records gain new games. Merge only those records; keep
+        # explicit online removals out of the offline fallback.
+        games_by_id = {**previous, **{appid: name for appid, name in local_names.items()
+                                    if appid not in removed}}
         source_notes.append("última biblioteca pública disponible" if previous else
                             "datos de la cuenta local; títulos de la biblioteca y del historial")
 
