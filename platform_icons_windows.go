@@ -1,0 +1,123 @@
+//go:build windows
+
+package main
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"image"
+)
+
+// Official application icons extracted from the installed Windows executables.
+//
+//go:embed platform_icons/*.png
+var platformIconFiles embed.FS
+var platformIconSurfaces = map[string]*glassSurface{}
+
+func drawProviderIcon(hdc uintptr, r rect, source string) {
+	key := source
+	if source == "connectel" || source == "connectel-wordmark" {
+		key = fmt.Sprintf("%s-%d-%d-%t", source, r.Right-r.Left, r.Bottom-r.Top, vaultPrefs.Light)
+	}
+	surface := platformIconSurfaces[key]
+	if surface == nil {
+		data, err := platformIconFiles.ReadFile("platform_icons/" + source + ".png")
+		if err == nil {
+			img, _, err := image.Decode(bytes.NewReader(data))
+			if err == nil {
+				bounds := img.Bounds()
+				if source == "connectel" || source == "connectel-wordmark" {
+					bounds = brandArtworkBounds(img)
+				}
+				w, h := bounds.Dx(), bounds.Dy()
+				isBrand := source == "connectel" || source == "connectel-wordmark"
+				if isBrand {
+					width, height := int(r.Right-r.Left), int(r.Bottom-r.Top)
+					if width*bounds.Dy() > height*bounds.Dx() {
+						width = height * bounds.Dx() / bounds.Dy()
+					} else {
+						height = width * bounds.Dy() / bounds.Dx()
+					}
+					w, h = max(1, width), max(1, height)
+				}
+				if w > 384 || h > 384 {
+					scale := float64(384) / float64(max(w, h))
+					w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+				}
+				pixels := make([]byte, w*h*4)
+				for y := 0; y < h; y++ {
+					for x := 0; x < w; x++ {
+						red, green, blue, alpha := img.At(bounds.Min.X+x*bounds.Dx()/w, bounds.Min.Y+y*bounds.Dy()/h).RGBA()
+						if isBrand {
+							var rr, gg, bb, aa uint64
+							const samples = 4
+							for sy := 0; sy < samples; sy++ {
+								for sx := 0; sx < samples; sx++ {
+									px := bounds.Min.X + (x*samples+sx)*bounds.Dx()/(w*samples)
+									py := bounds.Min.Y + (y*samples+sy)*bounds.Dy()/(h*samples)
+									cr, cg, cb, ca := img.At(px, py).RGBA()
+									if vaultPrefs.Light && ca > 0 {
+										// Preserve the supplied gradient while giving it enough
+										// contrast against the warm light background.
+										cr = cr * 68 / 100
+										cg = cg * 60 / 100
+										cb = cb * 72 / 100
+									}
+									rr += uint64(cr)
+									gg += uint64(cg)
+									bb += uint64(cb)
+									aa += uint64(ca)
+								}
+							}
+							red, green, blue, alpha = uint32(rr/16), uint32(gg/16), uint32(bb/16), uint32(aa/16)
+						}
+						i := (y*w + x) * 4
+						pixels[i] = byte(blue >> 8)
+						pixels[i+1] = byte(green >> 8)
+						pixels[i+2] = byte(red >> 8)
+						pixels[i+3] = byte(alpha >> 8)
+					}
+				}
+				surface = makeGlassSurface(w, h, pixels)
+				if surface != nil {
+					platformIconSurfaces[key] = surface
+				}
+			}
+		}
+	}
+	if surface == nil {
+		if source == "microsoft" {
+			text(hdc, "▦", r, fontCard, cAccent2, dtCenter|dtVCenter|dtSingleLine)
+		}
+		if source == "minecraft" {
+			text(hdc, "◆", r, fontCard, rgb(125, 191, 103), dtCenter|dtVCenter|dtSingleLine)
+		}
+		return
+	}
+	width, height := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	if width*surface.height > height*surface.width {
+		width = height * surface.width / surface.height
+	} else {
+		height = width * surface.height / surface.width
+	}
+	left, top := r.Left+(r.Right-r.Left-int32(width))/2, r.Top+(r.Bottom-r.Top-int32(height))/2
+	glassBlend(hdc, rect{left, top, left + int32(width), top + int32(height)}, surface, 255)
+}
+
+func brandArtworkBounds(img image.Image) image.Rectangle {
+	bounds := img.Bounds()
+	var visible image.Rectangle
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			_, _, _, alpha := img.At(x, y).RGBA()
+			if alpha >= 0x4000 {
+				visible = visible.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	if visible.Empty() {
+		return bounds
+	}
+	return visible.Inset(-8).Intersect(bounds)
+}

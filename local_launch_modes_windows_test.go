@@ -1,0 +1,82 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestBeamNGLaunchModes(t *testing.T) {
+	root := t.TempDir()
+	launcher := filepath.Join(root, "BeamNG.drive.exe")
+	direct := filepath.Join(root, "Bin64", "BeamNG.drive.x64.exe")
+	if err := os.MkdirAll(filepath.Dir(direct), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{launcher, direct} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found := scanLocalGame(root, "BeamNG"); found.play == "" {
+		t.Fatal("BeamNG executables were considered ambiguous")
+	}
+	choices := detectLocalLaunchChoices(gameFolder{Name: "BeamNG"}, localGameFiles{play: launcher, folder: root})
+	if len(choices) != 3 || choices[0].Label != "DirectX 12" || choices[1].Label != "Vulkan" || choices[2].Label != "DirectX 11" {
+		t.Fatalf("unexpected modes: %+v", choices)
+	}
+	if choices[1].Path != direct || len(choices[1].Args) != 2 || choices[1].Args[1] != "vk" {
+		t.Fatalf("Vulkan did not use the direct executable: %+v", choices[1])
+	}
+	if _, ok := matchingLocalLaunchChoice(choices[1], choices); !ok {
+		t.Fatal("saved mode did not match")
+	}
+	if _, ok := matchingLocalLaunchChoice(localLaunchChoice{Label: "Vulkan", Path: direct, Args: []string{"-gfx", "unknown"}}, choices); ok {
+		t.Fatal("unverified arguments were accepted")
+	}
+}
+
+func TestLocalExecutableChoices(t *testing.T) {
+	root := t.TempDir()
+	launcher := filepath.Join(root, "ExampleLauncher.exe")
+	direct := filepath.Join(root, "ExampleGame.exe")
+	for _, path := range []string{launcher, direct, filepath.Join(root, "uninstall.exe")} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choices := detectLocalLaunchChoices(gameFolder{Name: "Example Game"}, localGameFiles{play: launcher, folder: root})
+	if len(choices) != 2 || choices[0].Path != launcher || choices[1].Path != direct {
+		t.Fatalf("expected two playable executables, got %+v", choices)
+	}
+}
+
+func TestGenericRootLauncherOfferedBesideDirectGame(t *testing.T) {
+	root := t.TempDir()
+	launcher := filepath.Join(root, "GameLauncher.exe")
+	direct := filepath.Join(root, "ExampleGame.exe")
+	for _, path := range []string{launcher, direct} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := scanLocalGame(root, "Example Game")
+	choices := detectLocalLaunchChoices(gameFolder{Name: "Example Game"}, localGameFiles{play: files.play, folder: root})
+	if len(choices) != 2 || choices[0].Path != direct || choices[1].Path != launcher {
+		t.Fatalf("launcher choice missing: %+v", choices)
+	}
+}
+
+func TestLaunchModePreferencesRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.json")
+	choice := localLaunchChoice{Label: "Vulkan", Path: `C:\Games\BeamNG\Bin64\BeamNG.drive.x64.exe`, Args: []string{"-gfx", "vk"}}
+	if err := saveVaultPreferences(path, vaultPreferences{GameLaunchModes: map[string]localLaunchChoice{"beamng": choice}}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadVaultPreferences(path).GameLaunchModes["beamng"]
+	if got.Label != choice.Label || got.Path != choice.Path || len(got.Args) != 2 || got.Args[1] != "vk" {
+		t.Fatalf("launch choice not retained: %+v", got)
+	}
+}

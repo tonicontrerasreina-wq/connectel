@@ -1,0 +1,137 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+func gameLocations(p vaultPreferences) (download, portable, installed string) {
+	home := os.Getenv("USERPROFILE")
+	defaultGames := filepath.Join(home, "OneDrive", "Documentos", "Games")
+	for _, candidate := range []string{
+		defaultGames,
+		filepath.Join(home, "OneDrive", "Documents", "Games"),
+		filepath.Join(home, "Documents", "Games"),
+		filepath.Join(home, "Documentos", "Games"),
+	} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			defaultGames = candidate
+			break
+		}
+	}
+	return nonEmpty(p.DownloadPath, defaultGames), nonEmpty(p.PortablePath, defaultGames), nonEmpty(p.InstalledPath, `C:\Games`)
+}
+
+func updateLocalLocations(p vaultPreferences) {
+	_, portable, installed := gameLocations(p)
+	roots := [2]string{portable, installed}
+	localGameState.Lock()
+	if localGameState.roots != roots {
+		localGameState.roots = roots
+		localGameState.files = make(map[string]localGameFiles)
+		localGameState.chosen = make(map[string]string)
+		localGameState.revision++
+		localGameState.generation++
+		localGameState.libraryScan = time.Time{}
+	}
+	localGameState.executables = p.GameExecutables
+	localGameState.Unlock()
+}
+
+func playableSelection(path string) bool {
+	name := normalizedGameTitle(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") || auxiliaryExecutable(name) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func withChosenExecutable(found localGameFiles, path string) localGameFiles {
+	if path != "" && playableSelection(path) {
+		found.play = path
+		if !insideFolder(found.folder, path) {
+			found.folder = "" // A hand-picked executable never implies permission to delete its parent.
+		}
+	}
+	return found
+}
+
+func insideFolder(folder, path string) bool {
+	if folder == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+func selectGameExecutable(g gameFolder) {
+	file := make([]uint16, 32768)
+	filter := [...]uint16{'J', 'u', 'e', 'g', 'o', 's', ' ', '(', '*', '.', 'e', 'x', 'e', ')', 0, '*', '.', 'e', 'x', 'e', 0, 0}
+	// OPENFILENAMEW from commdlg.h.
+	dialog := struct {
+		Size                           uint32
+		Owner, Instance                uintptr
+		Filter, Custom                 *uint16
+		MaxCustom, FilterIndex         uint32
+		File                           *uint16
+		MaxFile                        uint32
+		FileTitle                      *uint16
+		MaxTitle                       uint32
+		InitialDir, Title              *uint16
+		Flags                          uint32
+		Offset, Ext                    uint16
+		DefaultExt                     *uint16
+		Data, Hook, Template, Reserved uintptr
+		Reserved2, FlagsEx             uint32
+	}{Owner: mainHWND, Filter: &filter[0], File: &file[0], MaxFile: uint32(len(file)),
+		Title: utf16("Elegir el ejecutable de " + g.Name), Flags: 0x1000 | 0x800 | 0x8 | 0x80000}
+	if dir := localFiles(g).folder; dir != "" {
+		dialog.InitialDir = utf16(dir)
+	}
+	dialog.Size = uint32(unsafe.Sizeof(dialog))
+	dll := syscall.NewLazyDLL("comdlg32.dll")
+	ok, _, _ := dll.NewProc("GetOpenFileNameW").Call(uintptr(unsafe.Pointer(&dialog)))
+	if ok == 0 {
+		if code, _, _ := dll.NewProc("CommDlgExtendedError").Call(); code != 0 {
+			setActionResult(fmt.Errorf("No se pudo abrir el selector de ejecutables (código %d).", code), "")
+		}
+		return
+	}
+	path := syscall.UTF16ToString(file)
+	if !playableSelection(path) {
+		setActionResult(errors.New("Elige el ejecutable del juego. Este archivo es un instalador, una herramienta o ya no está disponible."), "")
+		return
+	}
+	key := catalogKey(g)
+	next := vaultPrefs
+	next.GameExecutables = make(map[string]string, len(vaultPrefs.GameExecutables)+1)
+	for k, v := range vaultPrefs.GameExecutables {
+		next.GameExecutables[k] = v
+	}
+	next.GameExecutables[key] = path
+	next.GameLaunchModes = make(map[string]localLaunchChoice, len(vaultPrefs.GameLaunchModes))
+	for k, v := range vaultPrefs.GameLaunchModes {
+		if k != key {
+			next.GameLaunchModes[k] = v
+		}
+	}
+	if err := saveVaultPreferences(vaultPreferencesPath(), next); err != nil {
+		setActionResult(err, "")
+		return
+	}
+	vaultPrefs = next
+	localGameState.Lock()
+	localGameState.executables = next.GameExecutables
+	localGameState.generation++
+	localGameState.files[key] = withChosenExecutable(localGameState.files[key], path)
+	localGameState.revision++
+	localGameState.Unlock()
+	setActionResult(nil, "Ejecutable guardado para este juego.")
+}

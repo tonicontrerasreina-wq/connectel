@@ -1,0 +1,143 @@
+name: Connectel Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          clean: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Python dependencies
+        run: python -m pip install telethon==1.45.0 qrcode==8.2
+      - name: Go tests
+        run: go test ./...
+      - name: Python tests
+        run: python -m unittest discover -v
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          clean: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          go build -trimpath -ldflags '-H=windowsgui -X main.releaseManifestURL=https://github.com/tonicontrerasreina-wq/connectel/releases/latest/download/update.json' -o build/Connectel.exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Go build failed' }
+          if ((Get-Item build/Connectel.exe).Length -lt 1000000) { throw 'Executable is unexpectedly small' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connectel-windows-amd64
+          path: build/Connectel.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.CONNECTEL_UPDATE_SIGNING_KEY }}
+    steps:
+      - name: Initialize SHA-256 Git repository
+        shell: pwsh
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: connectel-windows-amd64
+          path: build
+      - name: Verify release version and signing key
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $source = (Select-String -Path main.go -Pattern 'appVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"').Matches[0].Groups[1].Value
+          if ($version -ne $source) { throw "Tag $version does not match appVersion $source" }
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'CONNECTEL_UPDATE_SIGNING_KEY is required for a production release' }
+          $key = Join-Path $env:RUNNER_TEMP 'connectel-signing.key'
+          [IO.File]::WriteAllText($key, $env:UPDATE_SIGNING_KEY)
+          "SIGNING_KEY_PATH=$key" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CONNECTEL_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare signed update manifest
+        shell: pwsh
+        run: .\preparar_release.ps1 -Repo tonicontrerasreina-wq/connectel -Version $env:CONNECTEL_VERSION -Exe .\build\Connectel.exe -SigningKeyPath $env:SIGNING_KEY_PATH
+      - name: Install pinned Inno Setup compiler
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
+          $path = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          Invoke-WebRequest -Uri $url -OutFile $path
+          $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Inno Setup hash mismatch' }
+          $result = Start-Process -FilePath $path -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -WindowStyle Hidden -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Inno Setup installation failed: $($result.ExitCode)" }
+      - name: Build stable-path installer
+        shell: pwsh
+        run: |
+          $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) { throw 'ISCC.exe missing' }
+          & $compiler "/DAppVersion=$env:CONNECTEL_VERSION" installer\Connectel.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - name: Validate release assets
+        shell: pwsh
+        run: |
+          $manifest = Get-Content release\update.json -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash release\Connectel.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.sha256 -ne $hash -or $manifest.size -ne (Get-Item release\Connectel.exe).Length) { throw 'Release asset mismatch' }
+          if (-not $manifest.signature) { throw 'Unsigned update manifest' }
+          if (-not (Test-Path installer-out\ConnectelSetup.exe)) { throw 'Installer missing' }
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          gh release create '${{ github.ref_name }}' release\Connectel.exe release\update.json installer-out\ConnectelSetup.exe --verify-tag --title "Connectel $env:CONNECTEL_VERSION" --generate-notes
+      - name: Remove signing key
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'connectel-signing.key') -ErrorAction SilentlyContinue
