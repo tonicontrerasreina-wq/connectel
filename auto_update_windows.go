@@ -61,7 +61,16 @@ func confirmUpdateHealth() {
 	}
 	for i := 0; i < 300; i++ {
 		if mainHWND != 0 {
-			_ = os.WriteFile(updateHealthMarker, []byte("ready"), 0600)
+			// Catch immediate startup crashes and confirm the local backend responds.
+			select {
+			case <-uiStop:
+				return
+			case <-time.After(5 * time.Second):
+			}
+			var status map[string]any
+			if apiGet("/api/status", &status) == nil && mainHWND != 0 {
+				_ = os.WriteFile(updateHealthMarker, []byte("ready"), 0600)
+			}
 			return
 		}
 		select {
