@@ -176,6 +176,7 @@ var (
 	pDeleteDC               = gdi32.NewProc("DeleteDC")
 	pBitBlt                 = gdi32.NewProc("BitBlt")
 	pDrawTextW              = user32.NewProc("DrawTextW")
+	pGetTextExtentPoint32W  = gdi32.NewProc("GetTextExtentPoint32W")
 )
 
 type point struct{ X, Y int32 }
@@ -420,7 +421,9 @@ var (
 	fontTitle         uintptr
 	fontBody          uintptr
 	fontSmall         uintptr
+	fontSmallHover    uintptr
 	fontCard          uintptr
+	fontCardHover     uintptr
 	editBrush         uintptr
 	searchBrush       uintptr
 	sidebarHits       []hitRect
@@ -910,8 +913,10 @@ func runNativeWindow() error {
 	face := utf16("Segoe UI Variable Text")
 	fontTitle, _, _ = pCreateFontW.Call(^uintptr(23-1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontCard, _, _ = pCreateFontW.Call(^uintptr(17-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	fontCardHover, _, _ = pCreateFontW.Call(^uintptr(18-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontBody, _, _ = pCreateFontW.Call(^uintptr(15-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontSmall, _, _ = pCreateFontW.Call(^uintptr(13-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	fontSmallHover, _, _ = pCreateFontW.Call(^uintptr(14-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	editBrush, _, _ = pCreateSolidBrush.Call(cPanel2)
 	searchBrush, _, _ = pCreateSolidBrush.Call(cSearch)
 
@@ -971,7 +976,7 @@ func runNativeWindow() error {
 	}
 	close(uiStop)
 	disposeGlass()
-	for _, h := range []uintptr{fontTitle, fontCard, fontBody, fontSmall, editBrush, searchBrush} {
+	for _, h := range []uintptr{fontTitle, fontCard, fontCardHover, fontBody, fontSmall, fontSmallHover, editBrush, searchBrush} {
 		if h != 0 {
 			pDeleteObject.Call(h)
 		}
@@ -3003,7 +3008,7 @@ func providerBadge(source string) string {
 
 func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
 	drawGameFolderCardBackground(hdc, r, g)
-	drawGameFolderCardForeground(hdc, r, g)
+	drawGameFolderCardForeground(hdc, r, g, false, int(r.Right-r.Left))
 }
 
 func drawGameFolderCardBackground(hdc uintptr, r rect, g groupedFolder) {
@@ -3022,11 +3027,18 @@ func drawGameFolderCardBackground(hdc uintptr, r rect, g groupedFolder) {
 	// scaling the card, so bitmap stretching cannot blur their edges.
 }
 
-func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder) {
+func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered bool, baseWidth int) {
 	base := g.gameFolder
 	r.Top += 140
+	iconSize := int32(28)
+	cardFont, smallFont := fontCard, fontSmall
+	if hovered {
+		iconSize = 30
+		cardFont, smallFont = fontCardHover, fontSmallHover
+	}
 	for i, variant := range g.Variants {
-		drawProviderIcon(hdc, rect{r.Left + 14 + int32(i*34), r.Top + 14, r.Left + 42 + int32(i*34), r.Top + 42}, variant.Source)
+		left := r.Left + 14 + int32(i*34) - (iconSize-28)/2
+		drawProviderIcon(hdc, rect{left, r.Top + 14 - (iconSize-28)/2, left + iconSize, r.Top + 14 - (iconSize-28)/2 + iconSize}, variant.Source)
 	}
 	hasTelegram := false
 	telegramGame := base
@@ -3037,7 +3049,17 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder) {
 			break
 		}
 	}
-	text(hdc, gameDisplayName(base), rect{r.Left + 14 + int32(min(5, len(g.Variants))*34), r.Top + 12, r.Right - 14, r.Top + 66}, fontCard, cText, dtLeft|dtWordBreak|dtEndEllipsis)
+	titleLeft := r.Left + 14 + int32(min(5, len(g.Variants))*34)
+	titleWidth := max(1, baseWidth-28-min(5, len(g.Variants))*34)
+	title := gameDisplayName(base)
+	flags := uintptr(dtLeft | dtWordBreak | dtEndEllipsis)
+	if hovered {
+		// Fix the line breaks to those of the normal card before increasing
+		// the font. A wider hover card must not pull a word up a line.
+		title = wrapCardTitle(hdc, title, titleWidth)
+		flags = dtLeft | dtEndEllipsis
+	}
+	text(hdc, title, rect{titleLeft, r.Top + 12, titleLeft + int32(titleWidth), r.Top + 66}, cardFont, cText, flags)
 	if !hasTelegram {
 		status, color := "Comprobando…", cMuted
 		if g.Installing {
@@ -3055,7 +3077,7 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder) {
 		for _, variant := range g.Variants {
 			labels = append(labels, providerLabel(variant.Source))
 		}
-		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14, r.Top + 72, r.Right - 14, r.Top + 98}, fontSmall, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14, r.Top + 72, r.Right - 14, r.Top + 98}, smallFont, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		return
 	}
 	meta := fmt.Sprintf("%d archivos", telegramGame.FileCount)
@@ -3065,8 +3087,44 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder) {
 	metaBottom := r.Bottom - 10 - int32(max(1, g.ActionRows)*38) - 4
 	metaTop := metaBottom - 22
 	if metaTop >= r.Top+66 {
-		text(hdc, meta, rect{r.Left + 16, metaTop, r.Right - 16, metaBottom}, fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc, meta, rect{r.Left + 16, metaTop, r.Right - 16, metaBottom}, smallFont, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	}
+}
+
+type cardTextExtent struct{ Width, Height int32 }
+
+func cardTextWidth(hdc uintptr, label string) int32 {
+	u, _ := syscall.UTF16FromString(label)
+	if len(u) <= 1 {
+		return 0
+	}
+	var extent cardTextExtent
+	result, _, _ := pGetTextExtentPoint32W.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&extent)))
+	if result == 0 {
+		return 0
+	}
+	return extent.Width
+}
+
+func wrapCardTitle(hdc uintptr, title string, width int) string {
+	words := strings.Fields(translateUI(title))
+	if len(words) < 2 {
+		return title
+	}
+	old, _, _ := pSelectObject.Call(hdc, fontCard)
+	defer pSelectObject.Call(hdc, old)
+	lines := make([]string, 0, 3)
+	line := words[0]
+	for _, word := range words[1:] {
+		candidate := line + " " + word
+		if cardTextWidth(hdc, candidate) > int32(width) {
+			lines = append(lines, line)
+			line = word
+		} else {
+			line = candidate
+		}
+	}
+	return strings.Join(append(lines, line), "\n")
 }
 
 func clampScrollLocked() {

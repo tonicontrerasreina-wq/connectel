@@ -447,7 +447,7 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	blendOpaqueCard(hdc, display, cardSurface)
 	if cardSurface == entry.background && entry.background != nil {
 		// Rasterize glyphs and platform icons at the final display size.
-		drawGameFolderCardForeground(hdc, display, game)
+		drawGameFolderCardForeground(hdc, display, game, true, w)
 	}
 	// Draw the outline last, above the cover and the cached rounded mask, so
 	// all four edges remain continuous even when artwork reaches the top.
