@@ -2701,7 +2701,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		if currentGame == "" {
 			view := prepareLibraryView(foldersCopy, query, currentFilter, true)
 			rows := (len(view) + cols - 1) / cols
-			contentH := rows*(cardH+gap) + 6
+			contentH := rows*(cardH+gap) + 12
 			if showProgress && rows > 0 && contentH > int(notice.Top)-top {
 				contentH += int(notice.Bottom-notice.Top) + 16
 			}
@@ -2721,7 +2721,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 				g := entry.game
 				row, col := i/cols, i%cols
 				x := startX + col*(cardW+gap)
-				yCard := top + 6 + row*(cardH+gap) - scroll
+				yCard := top + 12 + row*(cardH+gap) - scroll
 				if yCard+cardH <= top || yCard >= footer {
 					continue
 				}
@@ -3052,16 +3052,15 @@ func drawGameFolderCardScaled(hdc uintptr, r rect, g groupedFolder, scale int32)
 	// complete cached card is transformed as a single image.
 	title := wrapCardTitle(hdc, gameDisplayName(base), baseTitleWidth)
 	lines := min(3, strings.Count(title, "\n")+1)
-	lineHeight := 20 * scale
-	titleTop := r.Top + 28*scale - int32(lines)*lineHeight/2
-	if titleTop < r.Top+6*scale {
-		titleTop = r.Top + 6*scale
+	titleTop, titleBottom := r.Top+10*scale, r.Top+70*scale
+	flags := uintptr(dtLeft | dtWordBreak | dtEndEllipsis)
+	if lines == 1 {
+		titleTop, titleBottom = r.Top+12*scale, r.Top+44*scale
+		flags = dtLeft | dtVCenter | dtSingleLine | dtEndEllipsis
+	} else if lines >= 3 {
+		titleTop = r.Top + 4*scale
 	}
-	titleBottom := titleTop + int32(lines)*lineHeight
-	if titleBottom > r.Top+68*scale {
-		titleBottom = r.Top + 68*scale
-	}
-	text(hdc, title, rect{titleLeft, titleTop, titleRight, titleBottom}, cardFont, cText, dtLeft|dtEndEllipsis)
+	text(hdc, title, rect{titleLeft, titleTop, titleRight, titleBottom}, cardFont, cText, flags)
 	if !hasTelegram {
 		status, color := "Comprobando…", cMuted
 		if g.Installing {

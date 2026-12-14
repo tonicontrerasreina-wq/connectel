@@ -155,7 +155,6 @@ func disposeGlass() {
 	frameBuffer.close()
 	for _, card := range staticGameCards {
 		card.surface.close()
-		card.hover.close()
 	}
 	scaledBackdrop.close()
 	for _, s := range platformIconSurfaces {

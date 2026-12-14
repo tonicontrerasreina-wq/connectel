@@ -282,7 +282,6 @@ func groupedCardCover(group groupedFolder, w, h int) string {
 
 type staticGameCard struct {
 	surface *glassSurface
-	hover   *glassSurface
 	game    groupedFolder
 	cover   uint64
 	url     string
@@ -378,14 +377,12 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		if len(staticGameCards) >= 96 && entry.surface == nil {
 			for oldKey, old := range staticGameCards {
 				old.surface.close()
-				old.hover.close()
 				delete(staticGameCards, oldKey)
 				delete(cardHoverAnimations, oldKey)
 				break
 			}
 		}
 		entry.surface.close()
-		entry.hover.close()
 		delete(staticGameCards, key)
 		surface := makeGlassSurface(w, h, nil)
 		if surface == nil {
@@ -425,45 +422,15 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		display.Top -= dy
 		display.Bottom += dy
 	}
-	cardSurface := entry.surface
 	if level > 0 {
-		if entry.hover == nil {
-			// Only animated cards need the high-resolution raster. Bound this
-			// cache so browsing many games cannot retain unbounded VRAM/RAM.
-			hoverCount := 0
-			for _, old := range staticGameCards {
-				if old.hover != nil {
-					hoverCount++
-				}
-			}
-			if hoverCount >= 16 {
-				for oldKey, old := range staticGameCards {
-					if oldKey != key && old.hover != nil {
-						old.hover.close()
-						old.hover = nil
-						staticGameCards[oldKey] = old
-						break
-					}
-				}
-			}
-			const resolution = 2
-			hover := makeGlassSurface(w*resolution, h*resolution, nil)
-			if hover != nil {
-				local := rect{0, 0, int32(w * resolution), int32(h * resolution)}
-				fill(hover.dc, local, cBG)
-				paintingStaticCard = true
-				drawGameFolderCardScaled(hover.dc, local, game, resolution)
-				paintingStaticCard = false
-				maskRoundedSurface(hover, 24*resolution)
-				entry.hover = hover
-				staticGameCards[key] = entry
-			}
-		}
-		if entry.hover != nil {
-			cardSurface = entry.hover
-		}
+		// The complete card, including text and icon, has one transform.
+		// HALFTONE smooths the small enlargement without moving its contents.
+		previous, _, _ := pSetStretchBltMode.Call(hdc, 4)
+		blendOpaqueCard(hdc, display, entry.surface)
+		pSetStretchBltMode.Call(hdc, previous)
+	} else {
+		blendOpaqueCard(hdc, display, entry.surface)
 	}
-	blendOpaqueCard(hdc, display, cardSurface)
 	// Draw the outline last, above the cover and the cached rounded mask, so
 	// all four edges remain continuous even when artwork reaches the top.
 	border := glassMix(cLine, cText, 0.12+0.25*cachedHoverLevel(level))
