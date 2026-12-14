@@ -281,10 +281,11 @@ func groupedCardCover(group groupedFolder, w, h int) string {
 }
 
 type staticGameCard struct {
-	surface *glassSurface
-	game    groupedFolder
-	cover   uint64
-	url     string
+	surface    *glassSurface
+	background *glassSurface
+	game       groupedFolder
+	cover      uint64
+	url        string
 }
 
 var staticGameCards = map[string]staticGameCard{}
@@ -376,12 +377,14 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		if len(staticGameCards) >= 96 && entry.surface == nil {
 			for oldKey, old := range staticGameCards {
 				old.surface.close()
+				old.background.close()
 				delete(staticGameCards, oldKey)
 				delete(cardHoverAnimations, oldKey)
 				break
 			}
 		}
 		entry.surface.close()
+		entry.background.close()
 		delete(staticGameCards, key)
 		surface := makeGlassSurface(w, h, nil)
 		if surface == nil {
@@ -421,7 +424,31 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		display.Top -= dy
 		display.Bottom += dy
 	}
-	blendOpaqueCard(hdc, display, entry.surface)
+	cardSurface := entry.surface
+	if level > 0 {
+		if entry.background == nil {
+			// Only hovered cards need a second cache. Keep the ordinary path as
+			// one bitmap copy, with no text or icon redraw for the other cards.
+			background := makeGlassSurface(w, h, nil)
+			if background != nil {
+				fill(background.dc, rect{0, 0, int32(w), int32(h)}, cBG)
+				paintingStaticCard = true
+				drawGameFolderCardBackground(background.dc, rect{0, 0, int32(w), int32(h)}, game)
+				paintingStaticCard = false
+				maskRoundedSurface(background, 24)
+				entry.background = background
+				staticGameCards[key] = entry
+			}
+		}
+		if entry.background != nil {
+			cardSurface = entry.background
+		}
+	}
+	blendOpaqueCard(hdc, display, cardSurface)
+	if cardSurface == entry.background && entry.background != nil {
+		// Rasterize glyphs and platform icons at the final display size.
+		drawGameFolderCardForeground(hdc, display, game)
+	}
 	// Draw the outline last, above the cover and the cached rounded mask, so
 	// all four edges remain continuous even when artwork reaches the top.
 	border := glassMix(cLine, cText, 0.12+0.25*cachedHoverLevel(level))

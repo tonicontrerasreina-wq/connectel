@@ -3002,7 +3002,11 @@ func providerBadge(source string) string {
 }
 
 func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
-	base := g.gameFolder
+	drawGameFolderCardBackground(hdc, r, g)
+	drawGameFolderCardForeground(hdc, r, g)
+}
+
+func drawGameFolderCardBackground(hdc uintptr, r rect, g groupedFolder) {
 	coverTarget := groupedCardCover(g, int(r.Right-r.Left)-4, 138)
 	saved := glassClip(hdc, r, 24)
 	drawFrostedArtwork(hdc, r, coverTarget)
@@ -3014,6 +3018,12 @@ func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
 	}
 	pRestoreDC.Call(hdc, saved)
 	strokeRound(hdc, r, glassMix(cLine, cText, 0.12+glassHoverLevel(r)*0.25), 1, 24)
+	// The artwork and panel are cached. Text and provider icons are drawn after
+	// scaling the card, so bitmap stretching cannot blur their edges.
+}
+
+func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder) {
+	base := g.gameFolder
 	r.Top += 140
 	for i, variant := range g.Variants {
 		drawProviderIcon(hdc, rect{r.Left + 14 + int32(i*34), r.Top + 14, r.Left + 42 + int32(i*34), r.Top + 42}, variant.Source)
