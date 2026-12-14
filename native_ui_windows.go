@@ -3067,7 +3067,11 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered 
 	if titleTop < r.Top+6 {
 		titleTop = r.Top + 6
 	}
-	text(hdc, title, rect{titleLeft, titleTop, titleRight, min(r.Top + 68, titleTop + int32(lines)*lineHeight)}, cardFont, cText, dtLeft|dtEndEllipsis)
+	titleBottom := titleTop + int32(lines)*lineHeight
+	if titleBottom > r.Top+68 {
+		titleBottom = r.Top + 68
+	}
+	text(hdc, title, rect{titleLeft, titleTop, titleRight, titleBottom}, cardFont, cText, dtLeft|dtEndEllipsis)
 	if !hasTelegram {
 		status, color := "Comprobando…", cMuted
 		if g.Installing {

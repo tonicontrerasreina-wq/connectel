@@ -22,7 +22,7 @@ func drawProviderIcon(hdc uintptr, r rect, source string) {
 	if source == "minecraft" {
 		// The Creeper artwork fills its entire square, unlike the other
 		// platform icons which include transparent space around their marks.
-		inset := min(r.Right-r.Left, r.Bottom-r.Top) / 10
+		inset := int32(min(int(r.Right-r.Left), int(r.Bottom-r.Top)) / 10)
 		r.Left, r.Top = r.Left+inset, r.Top+inset
 		r.Right, r.Bottom = r.Right-inset, r.Bottom-inset
 	}
