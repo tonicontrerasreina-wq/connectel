@@ -19,6 +19,13 @@ var platformIconFiles embed.FS
 var platformIconSurfaces = map[string]*glassSurface{}
 
 func drawProviderIcon(hdc uintptr, r rect, source string) {
+	if source == "minecraft" {
+		// The Creeper artwork fills its entire square, unlike the other
+		// platform icons which include transparent space around their marks.
+		inset := min(r.Right-r.Left, r.Bottom-r.Top) / 10
+		r.Left, r.Top = r.Left+inset, r.Top+inset
+		r.Right, r.Bottom = r.Right-inset, r.Bottom-inset
+	}
 	key := fmt.Sprintf("%s-%d-%d-%t", source, r.Right-r.Left, r.Bottom-r.Top, vaultPrefs.Light)
 	surface := platformIconSurfaces[key]
 	if surface == nil {

@@ -3047,16 +3047,27 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered 
 		}
 	}
 	titleLeft := r.Left + 14 + int32(min(5, len(g.Variants))*34)
-	titleWidth := max(1, baseWidth-28-min(5, len(g.Variants))*34)
-	title := gameDisplayName(base)
-	flags := uintptr(dtLeft | dtWordBreak | dtEndEllipsis)
+	titleRight := r.Right - 14
 	if hovered {
-		// Fix the line breaks to those of the normal card before increasing
-		// the font. A wider hover card must not pull a word up a line.
-		title = wrapCardTitle(hdc, title, titleWidth)
-		flags = dtLeft | dtEndEllipsis
+		// Reserve the width needed by the larger font even in the first
+		// animation frame, before the card has finished expanding.
+		titleLeft -= 2
+		titleRight = r.Right - 2
 	}
-	text(hdc, title, rect{titleLeft, r.Top + 12, titleLeft + int32(titleWidth), r.Top + 66}, cardFont, cText, flags)
+	baseTitleWidth := max(1, baseWidth-28-min(5, len(g.Variants))*34)
+	// Keep the normal card's line breaks. The hover card and font grow by
+	// the same proportion, so each line also receives the extra width it needs.
+	title := wrapCardTitle(hdc, gameDisplayName(base), baseTitleWidth)
+	lines := min(3, strings.Count(title, "\n")+1)
+	lineHeight := int32(20)
+	if hovered {
+		lineHeight = 21
+	}
+	titleTop := r.Top + 28 - int32(lines)*lineHeight/2
+	if titleTop < r.Top+6 {
+		titleTop = r.Top + 6
+	}
+	text(hdc, title, rect{titleLeft, titleTop, titleRight, min(r.Top + 68, titleTop + int32(lines)*lineHeight)}, cardFont, cText, dtLeft|dtEndEllipsis)
 	if !hasTelegram {
 		status, color := "Comprobando…", cMuted
 		if g.Installing {

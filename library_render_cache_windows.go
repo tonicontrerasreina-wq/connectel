@@ -297,6 +297,7 @@ type cardHoverAnimation struct {
 }
 
 var cardHoverAnimations = map[string]cardHoverAnimation{}
+const cardHoverGrowth = 0.06
 var activeCardBounds rect
 var activeCardLevel float64
 var activeCardAnimations bool
@@ -334,7 +335,7 @@ func scaleCardButton(r rect) rect {
 	if level <= 0 {
 		return r
 	}
-	scale := 1 + 0.024*level
+	scale := 1 + cardHoverGrowth*level
 	cx := float64(activeCardBounds.Left+activeCardBounds.Right) / 2
 	cy := float64(activeCardBounds.Top+activeCardBounds.Bottom) / 2
 	return rect{int32(math.Round(cx + (float64(r.Left)-cx)*scale)), int32(math.Round(cy + (float64(r.Top)-cy)*scale)), int32(math.Round(cx + (float64(r.Right)-cx)*scale)), int32(math.Round(cy + (float64(r.Bottom)-cy)*scale))}
@@ -418,7 +419,7 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	}
 	display := bounds
 	if level > 0 {
-		dx, dy := int32(math.Round(float64(w)*0.012*level)), int32(math.Round(float64(h)*0.012*level))
+		dx, dy := int32(math.Round(float64(w)*cardHoverGrowth*level/2)), int32(math.Round(float64(h)*cardHoverGrowth*level/2))
 		display.Left -= dx
 		display.Right += dx
 		display.Top -= dy
