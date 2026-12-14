@@ -421,9 +421,9 @@ var (
 	fontTitle         uintptr
 	fontBody          uintptr
 	fontSmall         uintptr
-	fontSmallHover    uintptr
 	fontCard          uintptr
-	fontCardHover     uintptr
+	fontCardHi       uintptr
+	fontSmallHi      uintptr
 	editBrush         uintptr
 	searchBrush       uintptr
 	sidebarHits       []hitRect
@@ -913,10 +913,10 @@ func runNativeWindow() error {
 	face := utf16("Segoe UI Variable Text")
 	fontTitle, _, _ = pCreateFontW.Call(^uintptr(23-1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontCard, _, _ = pCreateFontW.Call(^uintptr(17-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
-	fontCardHover, _, _ = pCreateFontW.Call(^uintptr(18-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	fontCardHi, _, _ = pCreateFontW.Call(^uintptr(34-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontBody, _, _ = pCreateFontW.Call(^uintptr(15-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontSmall, _, _ = pCreateFontW.Call(^uintptr(13-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
-	fontSmallHover, _, _ = pCreateFontW.Call(^uintptr(14-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	fontSmallHi, _, _ = pCreateFontW.Call(^uintptr(26-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	editBrush, _, _ = pCreateSolidBrush.Call(cPanel2)
 	searchBrush, _, _ = pCreateSolidBrush.Call(cSearch)
 
@@ -976,7 +976,7 @@ func runNativeWindow() error {
 	}
 	close(uiStop)
 	disposeGlass()
-	for _, h := range []uintptr{fontTitle, fontCard, fontCardHover, fontBody, fontSmall, fontSmallHover, editBrush, searchBrush} {
+	for _, h := range []uintptr{fontTitle, fontCard, fontCardHi, fontBody, fontSmall, fontSmallHi, editBrush, searchBrush} {
 		if h != 0 {
 			pDeleteObject.Call(h)
 		}
@@ -3007,35 +3007,34 @@ func providerBadge(source string) string {
 }
 
 func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
-	drawGameFolderCardBackground(hdc, r, g)
-	drawGameFolderCardForeground(hdc, r, g, false, int(r.Right-r.Left))
+	drawGameFolderCardScaled(hdc, r, g, 1)
 }
 
-func drawGameFolderCardBackground(hdc uintptr, r rect, g groupedFolder) {
-	coverTarget := groupedCardCover(g, int(r.Right-r.Left)-4, 138)
-	saved := glassClip(hdc, r, 24)
+func drawGameFolderCardScaled(hdc uintptr, r rect, g groupedFolder, scale int32) {
+	baseWidth := int((r.Right - r.Left) / scale)
+	coverTarget := groupedCardCover(g, baseWidth-4, 138)
+	saved := glassClip(hdc, r, 24*scale)
 	drawFrostedArtwork(hdc, r, coverTarget)
-	drawGlassPanel(hdc, r, 24, 0)
-	cover := rect{r.Left + 2, r.Top + 2, r.Right - 2, r.Top + 140}
-	if !drawRoundedArtworkMode(hdc, cover, coverTarget, false, coverCanFitWithoutCropping(coverTarget, int(cover.Right-cover.Left), int(cover.Bottom-cover.Top)), 22) {
+	drawGlassPanel(hdc, r, 24*scale, 0)
+	cover := rect{r.Left + 2*scale, r.Top + 2*scale, r.Right - 2*scale, r.Top + 140*scale}
+	if !drawRoundedArtworkMode(hdc, cover, coverTarget, false, coverCanFitWithoutCropping(coverTarget, int(cover.Right-cover.Left), int(cover.Bottom-cover.Top)), 22*scale) {
 		fill(hdc, cover, cPanel2)
-		text(hdc, providerLabel(g.Source), cover, fontCard, cMuted, dtCenter|dtVCenter|dtSingleLine)
+		font := fontCard
+		if scale > 1 {
+			font = fontCardHi
+		}
+		text(hdc, providerLabel(g.Source), cover, font, cMuted, dtCenter|dtVCenter|dtSingleLine)
 	}
 	pRestoreDC.Call(hdc, saved)
-	strokeRound(hdc, r, glassMix(cLine, cText, 0.12+glassHoverLevel(r)*0.25), 1, 24)
-	// The artwork and panel are cached. Text and provider icons are drawn after
-	// scaling the card, so bitmap stretching cannot blur their edges.
-}
-
-func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered bool, baseWidth int) {
+	strokeRound(hdc, r, glassMix(cLine, cText, 0.12+glassHoverLevel(r)*0.25), int(scale), 24*scale)
 	base := g.gameFolder
-	r.Top += 140
+	r.Top += 140 * scale
 	cardFont, smallFont := fontCard, fontSmall
-	if hovered {
-		cardFont, smallFont = fontCardHover, fontSmallHover
+	if scale > 1 {
+		cardFont, smallFont = fontCardHi, fontSmallHi
 	}
 	for i, variant := range g.Variants {
-		drawProviderIcon(hdc, rect{r.Left + 14 + int32(i*34), r.Top + 14, r.Left + 42 + int32(i*34), r.Top + 42}, variant.Source)
+		drawProviderIcon(hdc, rect{r.Left + (14+int32(i*34))*scale, r.Top + 14*scale, r.Left + (42+int32(i*34))*scale, r.Top + 42*scale}, variant.Source)
 	}
 	hasTelegram := false
 	telegramGame := base
@@ -3046,30 +3045,21 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered 
 			break
 		}
 	}
-	titleLeft := r.Left + 14 + int32(min(5, len(g.Variants))*34)
-	titleRight := r.Right - 14
-	if hovered {
-		// Reserve the width needed by the larger font even in the first
-		// animation frame, before the card has finished expanding.
-		titleLeft -= 2
-		titleRight = r.Right - 2
-	}
+	titleLeft := r.Left + (14+int32(min(5, len(g.Variants))*34))*scale
+	titleRight := r.Right - 14*scale
 	baseTitleWidth := max(1, baseWidth-28-min(5, len(g.Variants))*34)
-	// Keep the normal card's line breaks. The hover card and font grow by
-	// the same proportion, so each line also receives the extra width it needs.
+	// Identical layout at both resolutions keeps line breaks fixed while the
+	// complete cached card is transformed as a single image.
 	title := wrapCardTitle(hdc, gameDisplayName(base), baseTitleWidth)
 	lines := min(3, strings.Count(title, "\n")+1)
-	lineHeight := int32(20)
-	if hovered {
-		lineHeight = 21
-	}
-	titleTop := r.Top + 28 - int32(lines)*lineHeight/2
-	if titleTop < r.Top+6 {
-		titleTop = r.Top + 6
+	lineHeight := 20 * scale
+	titleTop := r.Top + 28*scale - int32(lines)*lineHeight/2
+	if titleTop < r.Top+6*scale {
+		titleTop = r.Top + 6*scale
 	}
 	titleBottom := titleTop + int32(lines)*lineHeight
-	if titleBottom > r.Top+68 {
-		titleBottom = r.Top + 68
+	if titleBottom > r.Top+68*scale {
+		titleBottom = r.Top + 68*scale
 	}
 	text(hdc, title, rect{titleLeft, titleTop, titleRight, titleBottom}, cardFont, cText, dtLeft|dtEndEllipsis)
 	if !hasTelegram {
@@ -3089,17 +3079,17 @@ func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered 
 		for _, variant := range g.Variants {
 			labels = append(labels, providerLabel(variant.Source))
 		}
-		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14, r.Top + 72, r.Right - 14, r.Top + 98}, smallFont, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14*scale, r.Top + 72*scale, r.Right - 14*scale, r.Top + 98*scale}, smallFont, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		return
 	}
 	meta := fmt.Sprintf("%d archivos", telegramGame.FileCount)
 	if telegramGame.TotalSize > 0 {
 		meta += "  ·  " + humanSize(telegramGame.TotalSize)
 	}
-	metaBottom := r.Bottom - 10 - int32(max(1, g.ActionRows)*38) - 4
-	metaTop := metaBottom - 22
-	if metaTop >= r.Top+66 {
-		text(hdc, meta, rect{r.Left + 16, metaTop, r.Right - 16, metaBottom}, smallFont, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	metaBottom := r.Bottom - (10+int32(max(1, g.ActionRows)*38)+4)*scale
+	metaTop := metaBottom - 22*scale
+	if metaTop >= r.Top+66*scale {
+		text(hdc, meta, rect{r.Left + 16*scale, metaTop, r.Right - 16*scale, metaBottom}, smallFont, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	}
 }
 

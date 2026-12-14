@@ -281,11 +281,11 @@ func groupedCardCover(group groupedFolder, w, h int) string {
 }
 
 type staticGameCard struct {
-	surface    *glassSurface
-	background *glassSurface
-	game       groupedFolder
-	cover      uint64
-	url        string
+	surface *glassSurface
+	hover   *glassSurface
+	game    groupedFolder
+	cover   uint64
+	url     string
 }
 
 var staticGameCards = map[string]staticGameCard{}
@@ -378,14 +378,14 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		if len(staticGameCards) >= 96 && entry.surface == nil {
 			for oldKey, old := range staticGameCards {
 				old.surface.close()
-				old.background.close()
+				old.hover.close()
 				delete(staticGameCards, oldKey)
 				delete(cardHoverAnimations, oldKey)
 				break
 			}
 		}
 		entry.surface.close()
-		entry.background.close()
+		entry.hover.close()
 		delete(staticGameCards, key)
 		surface := makeGlassSurface(w, h, nil)
 		if surface == nil {
@@ -427,29 +427,43 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	}
 	cardSurface := entry.surface
 	if level > 0 {
-		if entry.background == nil {
-			// Only hovered cards need a second cache. Keep the ordinary path as
-			// one bitmap copy, with no text or icon redraw for the other cards.
-			background := makeGlassSurface(w, h, nil)
-			if background != nil {
-				fill(background.dc, rect{0, 0, int32(w), int32(h)}, cBG)
+		if entry.hover == nil {
+			// Only animated cards need the high-resolution raster. Bound this
+			// cache so browsing many games cannot retain unbounded VRAM/RAM.
+			hoverCount := 0
+			for _, old := range staticGameCards {
+				if old.hover != nil {
+					hoverCount++
+				}
+			}
+			if hoverCount >= 16 {
+				for oldKey, old := range staticGameCards {
+					if oldKey != key && old.hover != nil {
+						old.hover.close()
+						old.hover = nil
+						staticGameCards[oldKey] = old
+						break
+					}
+				}
+			}
+			const resolution = 2
+			hover := makeGlassSurface(w*resolution, h*resolution, nil)
+			if hover != nil {
+				local := rect{0, 0, int32(w * resolution), int32(h * resolution)}
+				fill(hover.dc, local, cBG)
 				paintingStaticCard = true
-				drawGameFolderCardBackground(background.dc, rect{0, 0, int32(w), int32(h)}, game)
+				drawGameFolderCardScaled(hover.dc, local, game, resolution)
 				paintingStaticCard = false
-				maskRoundedSurface(background, 24)
-				entry.background = background
+				maskRoundedSurface(hover, 24*resolution)
+				entry.hover = hover
 				staticGameCards[key] = entry
 			}
 		}
-		if entry.background != nil {
-			cardSurface = entry.background
+		if entry.hover != nil {
+			cardSurface = entry.hover
 		}
 	}
 	blendOpaqueCard(hdc, display, cardSurface)
-	if cardSurface == entry.background && entry.background != nil {
-		// Rasterize glyphs and platform icons at the final display size.
-		drawGameFolderCardForeground(hdc, display, game, true, w)
-	}
 	// Draw the outline last, above the cover and the cached rounded mask, so
 	// all four edges remain continuous even when artwork reaches the top.
 	border := glassMix(cLine, cText, 0.12+0.25*cachedHoverLevel(level))
