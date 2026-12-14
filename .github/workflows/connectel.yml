@@ -144,7 +144,8 @@ jobs:
       - name: Publish GitHub release
         shell: pwsh
         run: |
-          gh release create '${{ github.ref_name }}' release\Connectel.exe release\update.json installer-out\ConnectelSetup.exe exports\Iconos_Connectel_sin_fondo.zip --verify-tag --title "Connectel $env:CONNECTEL_VERSION" --generate-notes
+          $icons = @(Get-ChildItem exports\Iconos_Connectel_sin_fondo -Filter '*.png' | Select-Object -ExpandProperty FullName)
+          gh release create '${{ github.ref_name }}' release\Connectel.exe release\update.json installer-out\ConnectelSetup.exe exports\Iconos_Connectel_sin_fondo.zip @icons --verify-tag --title "Connectel $env:CONNECTEL_VERSION" --generate-notes
       - name: Remove signing key
         if: always()
         shell: pwsh

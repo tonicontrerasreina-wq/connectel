@@ -3030,15 +3030,12 @@ func drawGameFolderCardBackground(hdc uintptr, r rect, g groupedFolder) {
 func drawGameFolderCardForeground(hdc uintptr, r rect, g groupedFolder, hovered bool, baseWidth int) {
 	base := g.gameFolder
 	r.Top += 140
-	iconSize := int32(28)
 	cardFont, smallFont := fontCard, fontSmall
 	if hovered {
-		iconSize = 30
 		cardFont, smallFont = fontCardHover, fontSmallHover
 	}
 	for i, variant := range g.Variants {
-		left := r.Left + 14 + int32(i*34) - (iconSize-28)/2
-		drawProviderIcon(hdc, rect{left, r.Top + 14 - (iconSize-28)/2, left + iconSize, r.Top + 14 - (iconSize-28)/2 + iconSize}, variant.Source)
+		drawProviderIcon(hdc, rect{r.Left + 14 + int32(i*34), r.Top + 14, r.Left + 42 + int32(i*34), r.Top + 42}, variant.Source)
 	}
 	hasTelegram := false
 	telegramGame := base

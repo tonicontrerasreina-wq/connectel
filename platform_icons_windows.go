@@ -7,6 +7,9 @@ import (
 	"embed"
 	"fmt"
 	"image"
+	stddraw "image/draw"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 // Official application icons extracted from the installed Windows executables.
@@ -16,10 +19,7 @@ var platformIconFiles embed.FS
 var platformIconSurfaces = map[string]*glassSurface{}
 
 func drawProviderIcon(hdc uintptr, r rect, source string) {
-	key := source
-	if source == "connectel" || source == "connectel-wordmark" {
-		key = fmt.Sprintf("%s-%d-%d-%t", source, r.Right-r.Left, r.Bottom-r.Top, vaultPrefs.Light)
-	}
+	key := fmt.Sprintf("%s-%d-%d-%t", source, r.Right-r.Left, r.Bottom-r.Top, vaultPrefs.Light)
 	surface := platformIconSurfaces[key]
 	if surface == nil {
 		data, err := platformIconFiles.ReadFile("platform_icons/" + source + ".png")
@@ -32,23 +32,34 @@ func drawProviderIcon(hdc uintptr, r rect, source string) {
 				}
 				w, h := bounds.Dx(), bounds.Dy()
 				isBrand := source == "connectel" || source == "connectel-wordmark"
-				if isBrand {
-					width, height := int(r.Right-r.Left), int(r.Bottom-r.Top)
-					if width*bounds.Dy() > height*bounds.Dx() {
-						width = height * bounds.Dx() / bounds.Dy()
-					} else {
-						height = width * bounds.Dy() / bounds.Dx()
-					}
-					w, h = max(1, width), max(1, height)
+				width, height := int(r.Right-r.Left), int(r.Bottom-r.Top)
+				if width*bounds.Dy() > height*bounds.Dx() {
+					width = height * bounds.Dx() / bounds.Dy()
+				} else {
+					height = width * bounds.Dy() / bounds.Dx()
 				}
+				w, h = max(1, width), max(1, height)
 				if w > 384 || h > 384 {
 					scale := float64(384) / float64(max(w, h))
 					w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 				}
 				pixels := make([]byte, w*h*4)
+				var scaled *image.RGBA
+				if !isBrand {
+					// Downsample the original icon once at its actual display size.
+					// GDI AlphaBlend stretching used to blur or alias the 128px
+					// artwork when a card was hovered.
+					scaled = image.NewRGBA(image.Rect(0, 0, w, h))
+					xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), img, bounds, stddraw.Src, nil)
+				}
 				for y := 0; y < h; y++ {
 					for x := 0; x < w; x++ {
-						red, green, blue, alpha := img.At(bounds.Min.X+x*bounds.Dx()/w, bounds.Min.Y+y*bounds.Dy()/h).RGBA()
+						var red, green, blue, alpha uint32
+						if isBrand {
+							red, green, blue, alpha = img.At(bounds.Min.X+x*bounds.Dx()/w, bounds.Min.Y+y*bounds.Dy()/h).RGBA()
+						} else {
+							red, green, blue, alpha = scaled.At(x, y).RGBA()
+						}
 						if isBrand {
 							var rr, gg, bb, aa uint64
 							const samples = 4
