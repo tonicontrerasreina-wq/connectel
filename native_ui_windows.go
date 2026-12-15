@@ -44,6 +44,7 @@ const (
 	wmLButtonDown  = 0x0201
 	wmLButtonDbl   = 0x0203
 	wmAppRefresh   = 0x8001
+	wmAppNotifications = 0x8002
 
 	wsOverlappedWindow = 0x00CF0000
 	wsVScroll          = 0x00200000
@@ -882,8 +883,10 @@ func runNativeWindow() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	vaultPrefs = loadVaultPreferences(vaultPreferencesPath())
+	loadNotifications()
 	updateLocalLocations(vaultPrefs)
 	if cached := loadStartupLibrary(); len(cached) > 0 {
+		seedNotificationsFromCachedGames(cached)
 		ns.Lock()
 		ns.Folders = cached
 		ns.Unlock()
@@ -1082,6 +1085,13 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 	case wmMouseWheel:
+		if notificationPanelOpen && inRect(int(glassMouse.X), int(glassMouse.Y), notificationPanelBounds) {
+			delta := int(int16((wparam >> 16) & 0xffff))
+			if delta > 0 { notificationScroll = max(0, notificationScroll-1) }
+			if delta < 0 { notificationScroll++ }
+			pInvalidateRect.Call(hwnd, 0, 0)
+			return 0
+		}
 		if sortMenuOpen {
 			return 0
 		}
@@ -1211,7 +1221,16 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		layoutControls(hwnd)
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
+	case wmAppNotifications:
+		pSetTimer.Call(hwnd, notificationToastTimer, 3000, 0)
+		pInvalidateRect.Call(hwnd, 0, 0)
+		return 0
 	case wmTimer:
+		if wparam == notificationToastTimer {
+			pKillTimer.Call(hwnd, notificationToastTimer)
+			pInvalidateRect.Call(hwnd, 0, 0)
+			return 0
+		}
 		if wparam == downloadDismissTimer {
 			pKillTimer.Call(hwnd, downloadDismissTimer)
 			pInvalidateRect.Call(hwnd, 0, 0)
@@ -1555,6 +1574,12 @@ func pollBackend() {
 				}
 			}
 			stable := !st.ProviderSyncing && !st.Scanning && st.State != "starting" && st.State != "connecting" && st.State != "locating_chat"
+			if stable && !holdingStartup {
+				ns.RLock()
+				currentFolders := ns.Folders
+				ns.RUnlock()
+				recordLibraryNotifications(currentFolders)
+			}
 			localGameState.Lock()
 			localRevision := localGameState.revision
 			localGameState.Unlock()
@@ -1667,6 +1692,9 @@ func pollDownloadJobs() {
 			ns.Jobs = jobs.Jobs
 		}
 		ns.Unlock()
+		if changed {
+			recordDownloadNotifications(jobs.Jobs)
+		}
 		if changed && mainHWND != 0 {
 			pInvalidateRect.Call(mainHWND, 0, 0)
 		}
@@ -1742,6 +1770,9 @@ func requestQR(userInitiated bool) {
 }
 
 func handleClick(x, y int, dbl bool) {
+	if handleNotificationClick(x, y) {
+		return
+	}
 	if handleLibrarySortMenuClick(x, y) {
 		return
 	}
@@ -2455,6 +2486,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 		drawToast(mem, w, h, toast, color)
 	}
 	drawControlClick(mem)
+	drawNotificationCenter(mem, w, h)
 	if themeTransition != nil && themeTransition.width == w && themeTransition.height == h {
 		t := math.Min(1, time.Since(themeTransitionStart).Seconds()/0.42)
 		t = 1 - math.Pow(1-t, 3)

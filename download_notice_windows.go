@@ -116,7 +116,7 @@ func downloadNoticeBounds(w, h int, minimized bool) rect {
 	if minimized {
 		width, height = 232, 40
 	}
-	return rect{int32(w - 24 - width), int32(h - 24 - height), int32(w - 24), int32(h - 24)}
+	return rect{int32(w - 24 - width), int32(h - 84 - height), int32(w - 24), int32(h - 84)}
 }
 
 func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
