@@ -1212,6 +1212,11 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 	case wmTimer:
+		if wparam == downloadDismissTimer {
+			pKillTimer.Call(hwnd, downloadDismissTimer)
+			pInvalidateRect.Call(hwnd, 0, 0)
+			return 0
+		}
 		if wparam == 20 {
 			duration := 240 * time.Millisecond
 			if clickAnimationKey == "vault_settings" || clickAnimationKey == "vault_theme" {

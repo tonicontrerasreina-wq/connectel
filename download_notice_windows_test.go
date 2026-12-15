@@ -37,11 +37,12 @@ func TestDownloadSpeedVariationUsesRecentRealSamples(t *testing.T) {
 }
 
 func TestDownloadNoticeLifecycle(t *testing.T) {
-	oldJobs, oldDismissed, oldMinimized, oldHit := ns.Jobs, downloadDismissed, downloadMinimized, downloadNoticeHit
+	oldJobs, oldDismissed, oldTerminal, oldMinimized, oldHit := ns.Jobs, downloadDismissed, downloadTerminalSince, downloadMinimized, downloadNoticeHit
 	defer func() {
-		ns.Jobs, downloadDismissed, downloadMinimized, downloadNoticeHit = oldJobs, oldDismissed, oldMinimized, oldHit
+		ns.Jobs, downloadDismissed, downloadTerminalSince, downloadMinimized, downloadNoticeHit = oldJobs, oldDismissed, oldTerminal, oldMinimized, oldHit
 	}()
 	downloadDismissed = map[string]bool{}
+	downloadTerminalSince = map[string]time.Time{}
 	downloadMinimized = map[string]bool{}
 	ns.Jobs = map[string]downloadJob{
 		"older":  {ID: "older", Status: "done", CreatedAt: 1},
@@ -69,6 +70,27 @@ func TestDownloadNoticeLifecycle(t *testing.T) {
 	applyDownloadNotice()
 	if downloadMinimized["active"] {
 		t.Fatal("restore failed")
+	}
+}
+
+func TestDownloadNoticeAutomaticallyClosesAfterTwoSeconds(t *testing.T) {
+	oldJobs, oldDismissed, oldTerminal := ns.Jobs, downloadDismissed, downloadTerminalSince
+	defer func() { ns.Jobs, downloadDismissed, downloadTerminalSince = oldJobs, oldDismissed, oldTerminal }()
+	downloadDismissed = map[string]bool{}
+	downloadTerminalSince = map[string]time.Time{}
+	start := time.Now()
+	ns.Jobs = map[string]downloadJob{"done": {ID: "done", Status: "done", CreatedAt: 1}}
+	if _, shown := visibleDownloadJobAt(start); !shown {
+		t.Fatal("finished job should appear briefly")
+	}
+	if _, shown := visibleDownloadJobAt(start.Add(downloadDismissDelay - time.Millisecond)); !shown {
+		t.Fatal("finished job disappeared before two seconds")
+	}
+	if _, shown := visibleDownloadJobAt(start.Add(downloadDismissDelay)); shown {
+		t.Fatal("finished job remained after two seconds")
+	}
+	if got := finishedNoticeRemaining(start, start.Add(downloadDismissDelay+time.Second)); got != time.Millisecond {
+		t.Fatalf("timer minimum was %v", got)
 	}
 }
 

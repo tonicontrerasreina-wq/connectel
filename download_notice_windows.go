@@ -10,6 +10,8 @@ import (
 
 const (
 	downloadAnimationTimer    = 1
+	downloadDismissTimer      = 21
+	downloadDismissDelay      = 2 * time.Second
 	downloadAnimationDuration = 260 * time.Millisecond
 )
 
@@ -20,6 +22,7 @@ var (
 	downloadPauseHit  downloadControl
 	downloadMinimized = make(map[string]bool)
 	downloadDismissed = make(map[string]bool)
+	downloadTerminalSince = make(map[string]time.Time)
 	downloadBar       downloadAnimation
 	speedMoveTo       = gdi32.NewProc("MoveToEx")
 	speedLineTo       = gdi32.NewProc("LineTo")
@@ -56,22 +59,47 @@ func downloadFinished(job downloadJob) bool {
 }
 
 func visibleDownloadJob() (downloadJob, bool) {
+	return visibleDownloadJobAt(time.Now())
+}
+
+func visibleDownloadJobAt(now time.Time) (downloadJob, bool) {
 	ns.RLock()
 	defer ns.RUnlock()
 	var active, finished downloadJob
 	for _, job := range ns.Jobs {
 		if downloadFinished(job) {
+			if downloadTerminalSince[job.ID].IsZero() {
+				downloadTerminalSince[job.ID] = now
+			}
+			if !now.Before(downloadTerminalSince[job.ID].Add(downloadDismissDelay)) {
+				downloadDismissed[job.ID] = true
+			}
 			if finished.ID == "" || job.CreatedAt > finished.CreatedAt {
 				finished = job
 			}
-		} else if active.ID == "" || job.CreatedAt > active.CreatedAt {
-			active = job
+		} else {
+			delete(downloadTerminalSince, job.ID)
+			if active.ID == "" || job.CreatedAt > active.CreatedAt {
+				active = job
+			}
 		}
 	}
 	if active.ID != "" {
 		return active, true
 	}
+	if finished.ID != "" && !downloadDismissed[finished.ID] && mainHWND != 0 {
+		remaining := finishedNoticeRemaining(downloadTerminalSince[finished.ID], now)
+		pSetTimer.Call(mainHWND, downloadDismissTimer, uintptr(remaining.Milliseconds()), 0)
+	}
 	return finished, finished.ID != "" && !downloadDismissed[finished.ID]
+}
+
+func finishedNoticeRemaining(started, now time.Time) time.Duration {
+	remaining := started.Add(downloadDismissDelay).Sub(now)
+	if remaining < time.Millisecond {
+		return time.Millisecond
+	}
+	return remaining
 }
 
 func applyDownloadNotice() {
@@ -84,7 +112,7 @@ func applyDownloadNotice() {
 }
 
 func downloadNoticeBounds(w, h int, minimized bool) rect {
-	width, height := 420, 164
+	width, height := 420, 126
 	if minimized {
 		width, height = 232, 40
 	}
@@ -161,9 +189,6 @@ func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
 	switch job.Status {
 	case "downloading":
 		label = "Descargando"
-		if job.SpeedMBps > 0.05 {
-			label = fmt.Sprintf("Descargando · %.1f MiB/s", job.SpeedMBps)
-		}
 	case "extracting":
 		label = "Descomprimiendo"
 	case "paused":
@@ -175,45 +200,21 @@ func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
 	case "cancelled":
 		label, color = "Descarga cancelada", cMuted
 	}
-	text(hdc, label, rect{left, bounds.Top + 6, right - 50, bounds.Top + 27},
-		fontSmall, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	text(hdc, label, rect{left, bounds.Top + 7, right - 50, bounds.Top + 30},
+		fontCard, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	text(hdc, percentLabel, rect{right - 46, bounds.Top + 6, right, bounds.Top + 27},
 		fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
-	detail := job.Name
+	text(hdc, job.Name, rect{left, bounds.Top + 38, bounds.Right - 14, bounds.Top + 61},
+		fontSmall, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	detail := ""
 	if job.Status == "error" {
 		detail = job.Error
+	} else if job.Status == "downloading" && job.Remaining != nil && *job.Remaining >= 0 && *job.Remaining < 86400*30 {
+		detail = "Tiempo restante: " + (time.Duration(*job.Remaining) * time.Second).Round(time.Second).String()
 	}
-	text(hdc, detail, rect{left, bounds.Top + 28, right, bounds.Top + 47},
+	text(hdc, detail, rect{left, bounds.Top + 63, bounds.Right - 14, bounds.Top + 84},
 		fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-
-	if job.Status == "downloading" {
-		engine := job.TransferBackend
-		if job.TransferBackend == "TDLib" {
-			engine = "TDLib · conexiones internas no disponibles"
-		}
-		if job.TransferBackend == "Telethon" && job.Connections > 0 {
-			mode := map[string]string{"normal": "Normal", "turbo": "Turbo", "auto": "Auto Max", "custom": "Personalizado"}[job.TransferMode]
-			engine = fmt.Sprintf("%s · %d clientes · %d lecturas · %d bloques", mode, job.Connections, job.PendingReads, job.PendingBlocks)
-		}
-		text(hdc, engine, rect{left, bounds.Top + 48, bounds.Right - 14, bounds.Top + 68},
-			fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		metrics := fmt.Sprintf("Media %.1f · Máx. %.1f MiB/s", job.AverageMiB, job.PeakMiB)
-		if job.Remaining != nil && *job.Remaining >= 0 && *job.Remaining < 86400*30 {
-			metrics += fmt.Sprintf(" · Archivo: %s", (time.Duration(*job.Remaining) * time.Second).Round(time.Second))
-		}
-		text(hdc, metrics, rect{left, bounds.Top + 68, bounds.Right - 14, bounds.Top + 88},
-			fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		variation := downloadSpeedVariation(job.SpeedHistory)
-		if job.Stalled {
-			variation = "Sin avance reciente"
-		}
-		text(hdc, variation, rect{left, bounds.Top + 88, bounds.Right - 14, bounds.Top + 106},
-			fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-	}
-	if job.Status == "downloading" && len(job.SpeedHistory) > 1 {
-		drawSpeedHistory(hdc, rect{left, bounds.Top + 108, bounds.Right - 14, bounds.Top + 131}, job.SpeedHistory)
-	}
-	bar := rect{left, bounds.Top + 142, bounds.Right - 14, bounds.Top + 150}
+	bar := rect{left, bounds.Bottom - 26, bounds.Right - 14, bounds.Bottom - 13}
 	now := time.Now()
 	if downloadBar.job != job.ID {
 		downloadBar = downloadAnimation{job: job.ID, from: percent, to: percent}
@@ -297,11 +298,10 @@ func drawSpeedHistory(hdc uintptr, area rect, samples []float64) {
 }
 
 func drawDownloadBar(hdc uintptr, bounds rect, percent float64) {
-	fill(hdc, bounds, cPanel2)
-	roundFill(hdc, bounds, cLine, 4)
+	roundFill(hdc, bounds, cLine, 7)
 	progress := bounds
 	progress.Right = progress.Left + int32(float64(bounds.Right-bounds.Left)*percent/100)
 	if progress.Right > progress.Left {
-		roundFill(hdc, progress, cAccent2, 4)
+		roundFill(hdc, progress, cAccent2, 7)
 	}
 }
