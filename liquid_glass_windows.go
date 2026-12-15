@@ -244,7 +244,7 @@ func glassMix(a, b uintptr, t float64) uintptr {
 	return out
 }
 func glassHoverLevel(r rect) float64 {
-	if paintingStaticCard || sortMenuCoversPointer() {
+	if notificationSuppressBackgroundHover || paintingStaticCard || sortMenuCoversPointer() {
 		return 0
 	}
 	t := math.Min(1, float64(time.Since(glassChanged))/float64(200*time.Millisecond))
@@ -343,11 +343,15 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 	glassMouse = point{int32(x), int32(y)}
 	next := rect{}
 	lists := [][]hitRect{providerHits, quickDownloadHits, detailHits, actionHits, sidebarHits, folderHits, cardHits}
-	if sortMenuCoversPointer() {
+	occluded := notificationCoversPoint(x, y)
+	if occluded {
+		lists = nil
+	}
+	if sortMenuCoversPointer() && !occluded {
 		lists = [][]hitRect{sortMenuHits}
 	}
 	if detailGame == nil {
-		if !sortMenuCoversPointer() {
+		if !sortMenuCoversPointer() && !occluded {
 			lists = [][]hitRect{providerHits, quickDownloadHits, actionHits, sidebarHits, folderHits, cardHits}
 		}
 	}
@@ -364,7 +368,7 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 			break
 		}
 	}
-	if downloadNoticeHit.job != "" && inRect(x, y, downloadNoticeHit.bounds) {
+	if !occluded && downloadNoticeHit.job != "" && inRect(x, y, downloadNoticeHit.bounds) {
 		next = downloadNoticeHit.bounds
 	}
 	if next != glassHover {

@@ -41,6 +41,25 @@ var notificationCenter = notificationState{savedNotifications: savedNotification
 var notificationPanelOpen bool
 var notificationScroll int
 var notificationBellBounds, notificationPanelBounds, notificationPopupBounds rect
+var notificationSuppressBackgroundHover bool
+
+func notificationPanelRect(w, h int) rect {
+	width := int32(min(410, w-32))
+	return rect{int32(w)-width-19, int32(max(20,h-545)), int32(w-19), int32(h-79)}
+}
+
+func notificationCoversPoint(x, y int) bool {
+	return inRect(x, y, notificationBellBounds) ||
+		inRect(x, y, notificationPopupBounds) ||
+		(notificationPanelOpen && inRect(x, y, notificationPanelBounds))
+}
+
+func startNotificationBellAnimation() {
+	notificationBellStarted = time.Now()
+	if mainHWND != 0 {
+		pSetTimer.Call(mainHWND, notificationBellTimer, 16, 0)
+	}
+}
 
 func notificationPath() string {
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "TelegramFileDownloader", "notifications.json")
@@ -188,9 +207,7 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 		roundFill(hdc, rect{bell.Right - 15, bell.Top + 3, bell.Right - 5, bell.Top + 13}, cAccent2, 5)
 	}
 	if notificationPanelOpen {
-		width := int32(410)
-		if width > int32(w-32) { width = int32(w-32) }
-		panel := rect{int32(w)-width-19, int32(max(20,h-545)), int32(w-19), int32(h-79)}
+		panel := notificationPanelRect(w, h)
 		notificationPanelBounds = panel
 		roundFill(hdc, panel, cPanel, 18)
 		strokeRound(hdc, panel, cLine, 1, 18)
@@ -224,16 +241,14 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 func handleNotificationClick(x, y int) bool {
 	if inRect(x,y,notificationBellBounds) || inRect(x,y,notificationPopupBounds) {
 		notificationPanelOpen = !notificationPanelOpen
-		if notificationPanelOpen {
-			notificationBellStarted = time.Now()
-			pSetTimer.Call(mainHWND, notificationBellTimer, 16, 0)
-		}
+		startNotificationBellAnimation()
 		pInvalidateRect.Call(mainHWND,0,0)
 		return true
 	}
 	if notificationPanelOpen {
 		if inRect(x,y,notificationPanelBounds) { return true }
 		notificationPanelOpen = false
+		startNotificationBellAnimation()
 		pInvalidateRect.Call(mainHWND,0,0)
 		return true
 	}

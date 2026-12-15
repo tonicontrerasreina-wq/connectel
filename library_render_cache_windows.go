@@ -341,6 +341,10 @@ func scaleCardButton(r rect) rect {
 }
 
 func cardHoverValue(key string, hovered bool) float64 {
+	if notificationSuppressBackgroundHover {
+		delete(cardHoverAnimations, key)
+		return 0
+	}
 	state := cardHoverAnimations[key]
 	now := time.Now()
 	progress := math.Min(1, now.Sub(state.started).Seconds()/0.20)

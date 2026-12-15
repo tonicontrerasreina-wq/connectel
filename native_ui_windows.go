@@ -2461,6 +2461,17 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	downloadNoticeHit = downloadControl{}
 	downloadNoticeSurface = rect{}
 	vaultScrollPage = 0
+	notificationBellBounds = rect{int32(w-67), int32(h-69), int32(w-19), int32(h-21)}
+	if notificationPanelOpen {
+		notificationPanelBounds = notificationPanelRect(w, h)
+	}
+	mouse := glassMouse
+	notificationSuppressBackgroundHover = notificationCoversPoint(int(mouse.X), int(mouse.Y))
+	if notificationSuppressBackgroundHover {
+		// The overlay owns this pointer position. Keep cards underneath from
+		// growing or lighting up while drawing the library and details.
+		glassMouse = point{-1000, -1000}
+	}
 
 	switch {
 	case detailGame != nil:
@@ -2494,6 +2505,8 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 		drawToast(mem, w, h, toast, color)
 	}
 	drawControlClick(mem)
+	glassMouse = mouse
+	notificationSuppressBackgroundHover = false
 	drawNotificationCenter(mem, w, h)
 	if themeTransition != nil && themeTransition.width == w && themeTransition.height == h {
 		t := math.Min(1, time.Since(themeTransitionStart).Seconds()/0.42)

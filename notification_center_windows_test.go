@@ -50,3 +50,24 @@ func TestNotificationBellUsesTransparentArtworkAndSettles(t *testing.T) {
 		t.Fatal("bell did not move after opening")
 	}
 }
+
+func TestNotificationPanelBlocksUnderlyingControlsAndShakesOnClose(t *testing.T) {
+	oldOpen, oldBell, oldPanel, oldPopup, oldStarted := notificationPanelOpen, notificationBellBounds, notificationPanelBounds, notificationPopupBounds, notificationBellStarted
+	defer func() {
+		notificationPanelOpen, notificationBellBounds, notificationPanelBounds, notificationPopupBounds, notificationBellStarted = oldOpen, oldBell, oldPanel, oldPopup, oldStarted
+	}()
+	notificationPanelOpen = false
+	notificationBellBounds = rect{0, 0, 40, 40}
+	notificationPanelBounds = rect{50, 0, 150, 100}
+	notificationPopupBounds = rect{}
+	if !handleNotificationClick(10, 10) || !notificationPanelOpen || notificationBellStarted.IsZero() {
+		t.Fatal("bell did not open the panel and start shaking")
+	}
+	if !notificationCoversPoint(70, 50) || !handleNotificationClick(70, 50) || !notificationPanelOpen {
+		t.Fatal("panel did not block a click on the content underneath")
+	}
+	notificationBellStarted = time.Time{}
+	if !handleNotificationClick(10, 10) || notificationPanelOpen || notificationBellStarted.IsZero() {
+		t.Fatal("bell did not shake when closing the panel")
+	}
+}
