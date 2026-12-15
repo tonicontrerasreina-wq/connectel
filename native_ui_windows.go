@@ -1226,6 +1226,14 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 	case wmTimer:
+		if wparam == notificationBellTimer {
+			if time.Since(notificationBellStarted) >= notificationBellDuration {
+				pKillTimer.Call(hwnd, notificationBellTimer)
+				notificationBellStarted = time.Time{}
+			}
+			pInvalidateRect.Call(hwnd, uintptr(unsafe.Pointer(&notificationBellBounds)), 0)
+			return 0
+		}
 		if wparam == notificationToastTimer {
 			pKillTimer.Call(hwnd, notificationToastTimer)
 			pInvalidateRect.Call(hwnd, 0, 0)

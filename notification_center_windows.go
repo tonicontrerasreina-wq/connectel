@@ -183,11 +183,7 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 	bell := notificationBellBounds
 	drawGlassPanel(hdc, bell, 14, 1)
 	strokeRound(hdc, bell, cLine, 1, 14)
-	// A compact bell silhouette, drawn as shapes so it remains crisp at any DPI.
-	icon := rect{bell.Left + 14, bell.Top + 12, bell.Right - 14, bell.Bottom - 14}
-	roundFill(hdc, rect{icon.Left + 3, icon.Top + 3, icon.Right - 3, icon.Bottom - 4}, cText, 9)
-	fill(hdc, rect{icon.Left, icon.Bottom - 6, icon.Right, icon.Bottom - 3}, cText)
-	roundFill(hdc, rect{icon.Left + 8, icon.Bottom - 2, icon.Right - 8, icon.Bottom + 1}, cText, 2)
+	drawNotificationBell(hdc, bell)
 	if len(entries) > 0 {
 		roundFill(hdc, rect{bell.Right - 15, bell.Top + 3, bell.Right - 5, bell.Top + 13}, cAccent2, 5)
 	}
@@ -228,6 +224,10 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 func handleNotificationClick(x, y int) bool {
 	if inRect(x,y,notificationBellBounds) || inRect(x,y,notificationPopupBounds) {
 		notificationPanelOpen = !notificationPanelOpen
+		if notificationPanelOpen {
+			notificationBellStarted = time.Now()
+			pSetTimer.Call(mainHWND, notificationBellTimer, 16, 0)
+		}
 		pInvalidateRect.Call(mainHWND,0,0)
 		return true
 	}
