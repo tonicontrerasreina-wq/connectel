@@ -80,3 +80,27 @@ func TestLaunchModePreferencesRoundTrip(t *testing.T) {
 		t.Fatalf("launch choice not retained: %+v", got)
 	}
 }
+
+func TestXSEmuChoicesUseInstalledRunners(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	game := filepath.Join(t.TempDir(), "Grand Theft Auto VI")
+	gameExe := filepath.Join(game, "game", "game_scarlett_master.exe")
+	if err := os.MkdirAll(filepath.Dir(gameExe), 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(gameExe, nil, 0600); err != nil { t.Fatal(err) }
+	for _, entry := range []struct{id, rel string}{{"vodka", "vodka.exe"}, {"larp", "bin/larp.exe"}} {
+		dir := filepath.Join(local, "XSEmu", "runners", entry.id)
+		exe := filepath.Join(dir, "app", filepath.FromSlash(entry.rel))
+		if err := os.MkdirAll(filepath.Dir(exe), 0700); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(exe, nil, 0600); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(filepath.Join(dir, "runner.json"), []byte(`{"id":"`+entry.id+`","executable":"`+entry.rel+`"}`), 0600); err != nil { t.Fatal(err) }
+	}
+	choices := xsemuLaunchChoices(gameFolder{Name: "Grand Theft Auto VI"}, game)
+	if len(choices) != 2 || choices[0].Label != "VODKA" || choices[1].Label != "LARP" { t.Fatalf("unexpected runners: %+v", choices) }
+	for _, choice := range choices {
+		if len(choice.Args) != 5 || choice.Args[1] != gameExe || choice.Args[4] != "series-x" { t.Fatalf("bad runner command: %+v", choice) }
+		if len(choice.Env) != 2 { t.Fatalf("missing runner environment: %+v", choice) }
+	}
+	if err := os.Remove(filepath.Join(local, "XSEmu", "runners", "larp", "runner.json")); err != nil { t.Fatal(err) }
+	if len(xsemuLaunchChoices(gameFolder{Name: "Grand Theft Auto VI"}, game)) != 1 { t.Fatal("removed runner remained selectable") }
+}

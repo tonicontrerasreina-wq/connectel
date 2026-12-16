@@ -582,7 +582,11 @@ func launchLocalGame(path string) bool {
 }
 
 func launchLocalGameWithArgs(path string, args []string) bool {
-	if err := startLocalExecutableWithArgs(path, args, openLocalExecutable); err != nil {
+	return launchLocalGameWithEnvironment(path, args, nil)
+}
+
+func launchLocalGameWithEnvironment(path string, args, env []string) bool {
+	if err := startLocalExecutableWithEnvironment(path, args, env, openLocalExecutable); err != nil {
 		if errors.Is(err, syscall.Errno(1223)) { // ERROR_CANCELLED
 			setActionResult(nil, "Inicio cancelado.")
 			return false
@@ -600,11 +604,18 @@ func startLocalExecutable(path string, shellOpen func(string) error) error {
 }
 
 func startLocalExecutableWithArgs(path string, args []string, shellOpen func(string) error) error {
+	return startLocalExecutableWithEnvironment(path, args, nil, shellOpen)
+}
+
+func startLocalExecutableWithEnvironment(path string, args, env []string, shellOpen func(string) error) error {
 	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") || strings.ContainsRune(path, 0) {
 		return errors.New("El juego no tiene una ruta válida a un archivo .exe. Revisa su carpeta en Connectel.")
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = filepath.Dir(path)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, syscall.Errno(740)) { // ERROR_ELEVATION_REQUIRED
 			if len(args) == 0 {

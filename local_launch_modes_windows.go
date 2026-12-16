@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -20,6 +21,7 @@ type localLaunchChoice struct {
 	Label string   `json:"label"`
 	Path  string   `json:"path"`
 	Args  []string `json:"args,omitempty"`
+	Env   []string `json:"env,omitempty"`
 }
 
 func localLaunchChoices(g gameFolder, files localGameFiles) []localLaunchChoice {
@@ -58,6 +60,9 @@ func detectLocalLaunchChoices(g gameFolder, files localGameFiles) []localLaunchC
 	root := files.folder
 	if root == "" {
 		root = filepath.Dir(files.play)
+	}
+	if choices := xsemuLaunchChoices(g, root); len(choices) > 0 {
+		return choices
 	}
 	var candidates []string
 	if insideFolder(root, files.play) {
@@ -127,6 +132,38 @@ func detectLocalLaunchChoices(g gameFolder, files localGameFiles) []localLaunchC
 	return choices
 }
 
+// XSEmu's runner manifest identifies the executable. Its catalog documents
+// the run command; only installed runners with a valid local manifest appear.
+func xsemuLaunchChoices(g gameFolder, root string) []localLaunchChoice {
+	name := normalizedGameTitle(g.Name + " " + filepath.Base(root))
+	if !strings.Contains(name, "grandtheftautovi") && !strings.Contains(name, "gta6") {
+		return nil
+	}
+	gameExe := filepath.Join(root, "game", "game_scarlett_master.exe")
+	if !playableSelection(gameExe) {
+		return nil
+	}
+	base := filepath.Join(os.Getenv("LOCALAPPDATA"), "XSEmu", "runners")
+	choices := make([]localLaunchChoice, 0, 3)
+	for _, id := range []string{"vodka", "larp"} {
+		data, err := os.ReadFile(filepath.Join(base, id, "runner.json"))
+		if err != nil { continue }
+		var manifest struct { ID string `json:"id"`; Executable string `json:"executable"` }
+		if json.Unmarshal(data, &manifest) != nil || manifest.ID != id { continue }
+		rel := filepath.Clean(filepath.FromSlash(manifest.Executable))
+		if filepath.IsAbs(rel) || rel == "." || strings.HasPrefix(rel, "..") { continue }
+		runnerDir := filepath.Join(base, id)
+		exe := filepath.Join(runnerDir, "app", rel)
+		if !insideFolder(runnerDir, exe) || !playableSelection(exe) { continue }
+		label := "VODKA"
+		if id == "larp" { label = "LARP" }
+		choices = append(choices, localLaunchChoice{Label: label, Path: exe,
+			Args: []string{"run", gameExe, "--execute", "--console", "series-x"},
+			Env: []string{"LARP_CACHE_DIR=" + filepath.Join(runnerDir, "cache"), "LARP_DATA_DIR=" + filepath.Join(runnerDir, "data")}})
+	}
+	return choices
+}
+
 func matchingLocalLaunchChoice(saved localLaunchChoice, choices []localLaunchChoice) (localLaunchChoice, bool) {
 	for _, choice := range choices {
 		if strings.EqualFold(saved.Path, choice.Path) && saved.Label == choice.Label && strings.Join(saved.Args, "\x00") == strings.Join(choice.Args, "\x00") {
@@ -149,7 +186,7 @@ func playLocalGame(g gameFolder, bounds rect, forceChoice bool) bool {
 	}
 	if !forceChoice {
 		if selected, ok := matchingLocalLaunchChoice(vaultPrefs.GameLaunchModes[catalogKey(g)], choices); ok {
-			started := launchLocalGameWithArgs(selected.Path, selected.Args)
+			started := launchLocalGameWithEnvironment(selected.Path, selected.Args, selected.Env)
 			return started
 		}
 		if len(choices) == 1 {
@@ -174,7 +211,7 @@ func playLocalGame(g gameFolder, bounds rect, forceChoice bool) bool {
 		return false
 	}
 	choice := choices[selected-1]
-	if !launchLocalGameWithArgs(choice.Path, choice.Args) {
+	if !launchLocalGameWithEnvironment(choice.Path, choice.Args, choice.Env) {
 		return false
 	}
 	next := vaultPrefs

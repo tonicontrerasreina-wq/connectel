@@ -528,7 +528,9 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			if local.play != "" {
 				addAction("Jugar", "local_play", true)
 				if len(localLaunchChoices(g, local)) > 1 {
-					addAction("Cambiar modo de inicio", "local_launch_mode", false)
+					label := "Cambiar modo de inicio"
+					if len(xsemuLaunchChoices(g, local.folder)) > 0 { label = "Cambiar emulador" }
+					addAction(label, "local_launch_mode", false)
 				}
 			} else if local.setup != "" {
 				addAction("Abrir instalador", "local_setup", true)
