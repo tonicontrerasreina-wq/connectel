@@ -104,3 +104,15 @@ func TestXSEmuChoicesUseInstalledRunners(t *testing.T) {
 	if err := os.Remove(filepath.Join(local, "XSEmu", "runners", "larp", "runner.json")); err != nil { t.Fatal(err) }
 	if len(xsemuLaunchChoices(gameFolder{Name: "Grand Theft Auto VI"}, game)) != 1 { t.Fatal("removed runner remained selectable") }
 }
+
+func TestTelegramXGTA6MatchesInstalledGame(t *testing.T) {
+	root := t.TempDir()
+	game := filepath.Join(root, "Grand Theft Auto VI")
+	exe := filepath.Join(game, "game", "game_scarlett_master.exe")
+	if err := os.MkdirAll(filepath.Dir(exe), 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(exe, nil, 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(game, "AmericasLauncher.exe"), nil, 0600); err != nil { t.Fatal(err) }
+	if !matchesLocalGameDirectory("XGTA 6", "Grand Theft Auto VI") { t.Fatal("Telegram title does not match local folder") }
+	found := detectLocalLibrary([]string{"XGTA 6"}, []string{root})["XGTA 6"]
+	if found.play != exe || found.folder != game { t.Fatalf("wrong local GTA executable: %+v", found) }
+}

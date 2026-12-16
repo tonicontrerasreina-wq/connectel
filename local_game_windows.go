@@ -20,6 +20,10 @@ type localGameFiles struct{ play, setup, folder string }
 
 func localFolderTitle(title string) string {
 	title = cleanGameTitle(title)
+	switch normalizedGameTitle(title) {
+	case "xgta6", "gta6", "gtavi", "grandtheftautovi", "grandtheftauto6":
+		return "Grand Theft Auto VI"
+	}
 	if stem, suffix, ok := strings.Cut(title, " - "); ok && strings.EqualFold(strings.TrimSpace(suffix), "Kryoto") {
 		return stem
 	}
@@ -201,6 +205,8 @@ func scanLocalGame(root, title string) localGameFiles {
 		score := 0
 		// Run edit-distance matching only when the inexpensive checks fail.
 		switch {
+		case wanted == "grandtheftautovi" && strings.EqualFold(d.Name(), "game_scarlett_master.exe"):
+			score = 130 // XSEmu's game binary; never launch the wrapper as the game.
 		case strings.Contains(wanted, "beamng") && strings.EqualFold(d.Name(), "BeamNG.drive.x64.exe") && strings.EqualFold(filepath.Base(filepath.Dir(path)), "Bin64"):
 			score = 120 // Documented game binary; the root launcher is a separate choice.
 		case wanted != "" && base == wanted:
