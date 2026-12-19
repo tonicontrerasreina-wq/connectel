@@ -495,7 +495,7 @@ class TelegramV427Tests(unittest.TestCase):
             self.assertTrue(all(c.closed for c in created))
             self.assertEqual((root / "x.part").read_bytes(), payload)
 
-    def test_turbo_reuses_connections_between_waves(self):
+    def test_turbo_keeps_connections_bounded_between_waves(self):
         executable = os.environ.get("CONNECTEL_TEST_EXECUTABLE")
         if not executable:
             self.skipTest("Set CONNECTEL_TEST_EXECUTABLE to the built executable")
@@ -518,7 +518,10 @@ class TelegramV427Tests(unittest.TestCase):
                     "CONNECTEL_EXECUTABLE": executable, "TV_DOWNLOAD_WORKERS": "4"}):
                 asyncio.run(app.download_telegram_media(primary, FakeMessage("x.zip", "x", len(payload)),
                     root / "x.part", len(payload), lambda *_: None))
-            self.assertEqual(len(created), 3)
+            # Adaptive Turbo may finish before it needs all four lanes. It
+            # must not create another client for every measurement window.
+            self.assertGreaterEqual(len(created), 1)
+            self.assertLessEqual(len(created), 3)
             self.assertTrue(all(c.closed for c in created))
             self.assertEqual((root / "x.part").read_bytes(), payload)
 
@@ -561,6 +564,19 @@ class TelegramV427Tests(unittest.TestCase):
         cancelled.set()
         with self.assertRaises(asyncio.CancelledError):
             asyncio.run(app.retry_telegram_media(None, None, None, 0, None, cancelled, no_wait))
+
+    def test_telethon_unsuccessful_request_is_retried(self):
+        attempts = []
+        async def transfer(*args, **kwargs):
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise ValueError("Request was unsuccessful 5 time(s)")
+        async def no_wait(seconds):
+            pass
+        with patch.object(app, "download_telegram_media", transfer):
+            asyncio.run(app.retry_telegram_media(None, None, None, 0, None,
+                                                 threading.Event(), no_wait))
+        self.assertEqual(len(attempts), 3)
     def test_caption_overrides_bad_archive_name(self):
         cases = [
             ("fnaf_doom_00.rar", "🎮 Five Nights at Freddy's: The Doom Project", "Five Nights at Freddy's: The Doom Project"),

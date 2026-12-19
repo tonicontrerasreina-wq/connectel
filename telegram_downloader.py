@@ -1042,7 +1042,8 @@ def find_steam_dir():
     if pf:
         candidates.append(Path(pf) / "Steam")
     for c in candidates:
-        if (c / "appcache" / "appinfo.vdf").exists():
+        if ((c / "appcache" / "appinfo.vdf").is_file() or
+                any((c / "appcache" / "appinfo").glob("appinfo_*.vdf"))):
             return c
     return None
 
@@ -1370,6 +1371,8 @@ def parse_steam_appinfo(appinfo_path: Path, wanted: set[int], allowed_types=froz
     """
     if not wanted:
         return {}, set()
+    if appinfo_path.is_dir():
+        return parse_steam_appinfo_shards(appinfo_path, wanted, allowed_types)
     data = appinfo_path.read_bytes()
     if len(data) < 8:
         return {}, set()
@@ -1440,6 +1443,69 @@ def parse_steam_appinfo(appinfo_path: Path, wanted: set[int], allowed_types=froz
                 pass
         pos = end
     return result, classified
+
+
+def parse_steam_appinfo_shards(directory: Path, wanted: set[int], allowed_types):
+    """Read Steam's v42 sharded appinfo, parsing only shards needed by AppIDs."""
+    def shard_for(appid):
+        value = appid & 0xFFFFFFFF
+        value ^= value >> 16
+        value = (value * 0x85EBCA6B) & 0xFFFFFFFF
+        value ^= value >> 13
+        value = (value * 0xC2B2AE35) & 0xFFFFFFFF
+        value ^= value >> 16
+        return value & 0xFF
+
+    shards = {}
+    for appid in wanted:
+        shards.setdefault(shard_for(appid), set()).add(appid)
+    accepted, classified = {}, set()
+    for shard, ids in shards.items():
+        path = directory / f"appinfo_{shard:02x}.vdf"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if len(data) < 44 or struct.unpack_from("<I", data)[0] != 0x0756442A:
+            continue
+        index, shard_count, app_count, index_bytes, key_count = struct.unpack_from("<IIIII", data, 8)
+        if index != shard or shard_count != 256 or app_count > 100000 or key_count > 1000000:
+            continue
+        pos = 44
+        entries = []
+        for _ in range(app_count):
+            if pos + 16 > len(data):
+                raise ValueError(f"índice appinfo v42 truncado: {path.name}")
+            appid, _, length, extra = struct.unpack_from("<IIII", data, pos)
+            pos += 16 + extra
+            if pos > len(data) or length < 20:
+                raise ValueError(f"entrada appinfo v42 inválida: {path.name}")
+            entries.append((appid, length))
+        if pos != 44 + index_bytes:
+            raise ValueError(f"índice appinfo v42 inconsistente: {path.name}")
+        strings = []
+        for _ in range(key_count):
+            key, pos = _read_cstring(data, pos, len(data))
+            strings.append(key)
+        for appid, length in entries:
+            end = pos + length
+            if end > len(data):
+                raise ValueError(f"datos appinfo v42 truncados: {path.name}")
+            if appid in ids:
+                try:
+                    obj, _ = _parse_binary_vdf(data, pos + 20, end, strings)
+                    info = obj.get("appinfo", obj) if isinstance(obj, dict) else {}
+                    common = info.get("common", {}) if isinstance(info, dict) else {}
+                    name = str(common.get("name") or "").strip()
+                    app_type = str(common.get("type") or "").strip().casefold()
+                    if app_type:
+                        classified.add(appid)
+                    if name and app_type in allowed_types:
+                        accepted[appid] = name
+                except (ValueError, KeyError, TypeError):
+                    pass
+            pos = end
+    return accepted, classified
 
 
 
@@ -1611,7 +1677,9 @@ def steam_only_library_games(steam_dir: Path, candidates: dict):
     local = {}
     classified = set()
     appinfo = steam_dir / "appcache" / "appinfo.vdf" if steam_dir else Path("/__telegramvault_no_steam_appinfo__")
-    if appinfo.is_file():
+    if not appinfo.is_file() and steam_dir:
+        appinfo = steam_dir / "appcache" / "appinfo"
+    if appinfo.is_file() or appinfo.is_dir():
         try:
             local, classified = parse_steam_appinfo(appinfo, ids)
         except Exception as exc:
@@ -1761,9 +1829,11 @@ def steam_local_missing_demos(steam_dir: Path, local_names: dict, online_names: 
     if not extra:
         return {}
     appinfo = steam_dir / "appcache" / "appinfo.vdf"
+    if not appinfo.is_file():
+        appinfo = steam_dir / "appcache" / "appinfo"
     demos = {}
     classified = set()
-    if appinfo.is_file():
+    if appinfo.is_file() or appinfo.is_dir():
         try:
             demos, classified = parse_steam_appinfo(appinfo, extra, frozenset(("demo", "playtest", "beta")))
         except Exception as exc:
@@ -4099,6 +4169,7 @@ def steam_local_signature():
         _file_marker(steam_dir / "config" / "loginusers.vdf"),
         _file_marker(steam_dir / "appcache" / "packageinfo.vdf"),
         _file_marker(steam_dir / "appcache" / "appinfo.vdf"),
+        _dir_marker(steam_dir / "appcache" / "appinfo", "appinfo_*.vdf"),
         _dir_marker(steam_dir / "appcache" / "librarycache", "*"),
         _file_marker(steam_dir / "steamapps" / "libraryfolders.vdf"),
     ]
@@ -4580,8 +4651,9 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
 
     limiter.check = lambda: report(force=True)
 
-    async def worker(worker_client, one_section=False):
+    async def worker(worker_client, section_limit=None):
         nonlocal complete_bytes, peak_connections, write_seconds, hash_seconds, pending_reads
+        sections_done = 0
         with temp_path.open("r+b", buffering=0) as fd:
             while not missing.empty():
                 try:
@@ -4662,12 +4734,13 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                     if telemetry:
                         telemetry(len(active_clients))
                     missing.task_done()
-                if one_section:
+                sections_done += 1
+                if section_limit is not None and sections_done >= section_limit:
                     return
 
     # Interleave ranges on each existing connection so it can keep transferring
     # while an individual MTProto request is waiting on the round trip.
-    lane_count = min(missing.qsize(), concurrency * 2) if use_pipeline else len(worker_clients)
+    lane_count = min(missing.qsize(), len(worker_clients) * 2) if use_pipeline else len(worker_clients)
     tasks = []
     controller = None
     try:
@@ -4677,13 +4750,12 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            limit = 1 if mode == "auto" else min(2, concurrency)
+            limit = min(2, concurrency)
             max_connections = concurrency
             transient_failures = 0
             while not missing.empty():
                 enabled = mode != "normal"
-                preferred = max_connections if mode in ("turbo", "custom") and transient_failures == 0 else limit
-                requested = min(preferred if enabled else 1, missing.qsize(), max_connections)
+                requested = min(limit if enabled else 1, missing.qsize(), max_connections)
                 if actual_telethon and len(worker_clients) < requested:
                     needed = requested - len(worker_clients)
                     new_clients = await asyncio.gather(
@@ -4697,15 +4769,19 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                 lanes = min(requested, len(worker_clients))
                 before = complete_bytes
                 started = time.monotonic()
-                # Auto uses short measurement windows to evaluate changes in
-                # concurrency. Turbo/custom keep a rolling work queue so that
-                # fast connections don't wait for the slowest block in a wave.
-                tasks = [asyncio.create_task(worker(worker_clients[i], one_section=(mode == "auto")))
+                # Bound each measurement window so the controller can actually
+                # adjust Turbo while a large file is still transferring.
+                # Several sections per lane let fast peers keep working while
+                # a slower peer is completing its first request.
+                window = 1 if mode == "auto" else 4
+                tasks = [asyncio.create_task(worker(worker_clients[i], section_limit=window))
                          for i in range(lanes)]
                 try:
                     await asyncio.gather(*tasks)
                     transient_failures = 0
-                except (OSError, asyncio.TimeoutError) as exc:
+                except (OSError, asyncio.TimeoutError, ValueError) as exc:
+                    if isinstance(exc, ValueError) and "Request was unsuccessful" not in str(exc):
+                        raise
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
@@ -4737,7 +4813,7 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                 limit = max(1, min(max_connections, int(json.loads(response)["limit"])))
                 # Turbo deliberately keeps the full pool between waves. Auto
                 # and Normal shrink it when their measured limit decreases.
-                keep = max_connections if mode in ("turbo", "custom") else limit if enabled else 1
+                keep = max(limit, lanes) if mode in ("turbo", "custom") else limit if enabled else 1
                 while actual_telethon and len(worker_clients) > keep:
                     extra = worker_clients.pop()
                     extras.remove(extra)
@@ -4772,9 +4848,11 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
             raise
         except Exception as retry_exc:
             # Keep the verified ranges when the network is unavailable. A
-            # whole-file fallback here used to delete them before retrying.
+            # whole-file fallback must only run for an explicitly unsupported
+            # range API, never for a transient connection failure.
             log("Telegram range recovery interrupted: " + type(retry_exc).__name__)
-            if not completed and not rate:
+            if (not completed and not rate and isinstance(retry_exc, RuntimeError) and
+                    "no admite las descargas paralelas" in str(retry_exc).casefold()):
                 state_path.unlink(missing_ok=True)
                 await client.download_media(message, file=str(temp_path), progress_callback=progress_callback)
                 if temp_path.stat().st_size != expected_size:
@@ -4855,8 +4933,12 @@ async def retry_telegram_media(client, message, path, size, progress, cancel, sl
                 if cancel.is_set():
                     raise asyncio.CancelledError()
                 await sleep(1)
-        except (OSError, asyncio.TimeoutError, ConnectionError) as exc:
-            network_error = (isinstance(exc, (ConnectionError, asyncio.TimeoutError)) or
+        except (OSError, asyncio.TimeoutError, ConnectionError, ValueError) as exc:
+            telegram_request_error = (isinstance(exc, ValueError) and
+                                      "Request was unsuccessful" in str(exc))
+            if isinstance(exc, ValueError) and not telegram_request_error:
+                raise
+            network_error = (telegram_request_error or isinstance(exc, (ConnectionError, asyncio.TimeoutError)) or
                              getattr(exc, "errno", None) in {
                                  errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH,
                                  errno.ECONNABORTED, errno.ECONNRESET, errno.ECONNREFUSED,
