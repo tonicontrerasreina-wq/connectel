@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import base64
 import ctypes
 import errno
@@ -4255,6 +4256,7 @@ TELEGRAM_REFERENCE_EXPIRED = tuple(
     if (cls := getattr(errors, name, None)) is not None
 )
 _TDLIB_DOWNLOAD_LOCK = threading.Lock()
+_telegram_worker_override = contextvars.ContextVar("telegram_worker_override", default=None)
 
 
 def _prefer_tdlib(mode, expected_size, account_id, temp_path):
@@ -4611,6 +4613,8 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
         return
 
     concurrency = min(connections if mode == "custom" else _telegram_worker_count(expected_size), missing.qsize())
+    if _telegram_worker_override.get() == 1:
+        concurrency = 1
     extras = []
     actual_telethon = (hasattr(client, "session") and hasattr(client, "api_id")
                        and hasattr(client, "api_hash"))
@@ -4740,7 +4744,7 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
 
     # Interleave ranges on each existing connection so it can keep transferring
     # while an individual MTProto request is waiting on the round trip.
-    lane_count = min(missing.qsize(), len(worker_clients) * 2) if use_pipeline else len(worker_clients)
+    lane_count = min(missing.qsize(), 1 if concurrency == 1 else len(worker_clients) * 2) if use_pipeline else len(worker_clients)
     tasks = []
     controller = None
     try:
@@ -4897,8 +4901,19 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
 
 async def retry_telegram_media(client, message, path, size, progress, cancel, sleep=asyncio.sleep, telemetry=None, preserve_resume=False):
     """Retry transient connection errors using the existing verified range map."""
+    token = _telegram_worker_override.set(None)
+    try:
+        return await _retry_telegram_media_inner(client, message, path, size, progress, cancel,
+                                                  sleep, telemetry, preserve_resume)
+    finally:
+        _telegram_worker_override.reset(token)
+
+
+async def _retry_telegram_media_inner(client, message, path, size, progress, cancel,
+                                      sleep, telemetry, preserve_resume):
     attempt = 0
     reference_refreshes = 0
+    flood_waits = 0
     while True:
         if cancel.is_set():
             raise asyncio.CancelledError()
@@ -4924,6 +4939,10 @@ async def retry_telegram_media(client, message, path, size, progress, cancel, sl
             seconds = getattr(exc, "seconds", None)
             if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
                 raise
+            flood_waits += 1
+            _telegram_worker_override.set(1)
+            if flood_waits >= 3:
+                raise RuntimeError("Telegram sigue limitando esta cuenta. Se han conservado los bloques descargados; inténtalo más tarde.") from exc
             waiting = getattr(progress, "waiting", None)
             if callable(waiting):
                 waiting(seconds)

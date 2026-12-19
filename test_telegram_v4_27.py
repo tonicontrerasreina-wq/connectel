@@ -215,6 +215,38 @@ class TelegramV427Tests(unittest.TestCase):
         self.assertEqual(waits, [3])
         self.assertEqual(len(attempts), 2)
 
+    def test_repeated_flood_wait_uses_one_connection_then_stops(self):
+        attempts, waits = [], []
+        async def transfer(*args, **kwargs):
+            attempts.append(app._telegram_worker_override.get())
+            error = FloodWaitError()
+            error.seconds = 8
+            raise error
+        async def sleep(seconds):
+            waits.append(seconds)
+        with patch.object(app, "download_telegram_media", transfer):
+            with self.assertRaisesRegex(RuntimeError, "Telegram sigue limitando"):
+                asyncio.run(app.retry_telegram_media(None, None, None, 0, None,
+                                                     threading.Event(), sleep))
+        self.assertEqual(attempts, [None, 1, 1])
+        self.assertEqual(len(waits), 16)
+
+    def test_flood_cooldown_download_uses_single_lane(self):
+        payload = b"f" * (5 * 1024 * 1024)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            counts = []
+            token = app._telegram_worker_override.set(1)
+            try:
+                with patch.object(app, "APP_DIR", root):
+                    asyncio.run(app.download_telegram_media(
+                        FakeClient(payload), FakeMessage("x.zip", "x", len(payload)),
+                        root / "x.part", len(payload), lambda *_: None, counts.append))
+            finally:
+                app._telegram_worker_override.reset(token)
+            self.assertEqual(max(counts), 1)
+            self.assertEqual((root / "x.part").read_bytes(), payload)
+
     def test_flood_wait_can_be_cancelled_before_retry(self):
         cancel = threading.Event()
         attempts = []
