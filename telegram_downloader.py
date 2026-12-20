@@ -915,6 +915,7 @@ EPIC_OAUTH_URL = "https://account-public-service-prod.ol.epicgames.com/account/a
 EPIC_LIBRARY_URL = "https://library-service.live.use1a.on.epicgames.com/library/api/public/items"
 EPIC_ASSETS_URL = "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/public/assets/Windows"
 EPIC_CATALOG_HOST = "catalog-public-service-prod06.ol.epicgames.com"
+EPIC_TITLE_CACHE_PATH = APP_DIR / "epic-titles.json"
 
 # Automatic library synchronisation. Provider APIs are intentionally polled at
 # a conservative cadence, while cheap local cache changes are noticed much
@@ -3066,6 +3067,39 @@ def _epic_component_app(app_name: str, title: str = ""):
     return False
 
 
+def _epic_readable_title(value):
+    value = str(value or "").strip()
+    if not value or re.fullmatch(r"[0-9a-f]{24,64}", value, re.I):
+        return ""
+    if value.casefold() in {"epic games", "epicgames", "games", "game", "windows", "win64"}:
+        return ""
+    return value
+
+
+def _epic_install_title(local):
+    if not local:
+        return ""
+    if title := _epic_readable_title(local.get("name")):
+        return title
+    folder = Path(str(local.get("path") or "")).name
+    if not _epic_readable_title(folder):
+        return ""
+    # Epic often installs to a compact CamelCase folder such as RocketLeague.
+    folder = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)", " ", folder)
+    return re.sub(r"[_-]+", " ", folder).strip()
+
+
+def _epic_load_title_cache():
+    try:
+        data = json.loads(EPIC_TITLE_CACHE_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k): title for k, value in data.items()
+                    if (title := _epic_readable_title(value))}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
 def epic_library_records(access_token):
     records = []
     cursor = ""
@@ -3186,7 +3220,7 @@ def epic_installed_games(include_incomplete=False):
         if (incomplete and not include_incomplete) or not Path(loc).is_dir():
             continue
         row = {"namespace": ns, "catalog_id": cid, "app_name": app,
-               "path": loc, "name": "", "manifest_path": str(path),
+               "path": loc, "name": str((old or {}).get("name") or ""), "manifest_path": str(path),
                "installing": incomplete}
         out[(ns, cid)] = row
         out[("app", app)] = row
@@ -3273,6 +3307,8 @@ def scan_epic_library():
         log("Epic assets supplement failed:\n" + traceback.format_exc())
 
     installed = epic_installed_games(include_incomplete=True)
+    title_cache = _epic_load_title_cache()
+    learned_titles = {}
     assets_by_key = {}
     assets_by_app = {}
     for a in assets:
@@ -3310,7 +3346,10 @@ def scan_epic_library():
         if item is not None and not epic_item_is_game(item):
             return None
 
-        title = str((item or {}).get("title") or rec.get("sandboxName") or rec.get("appName") or (local or {}).get("name") or "").strip()
+        cache_key = f"{ns}:{cid}"
+        title = (_epic_readable_title((item or {}).get("title")) or
+                 _epic_readable_title(rec.get("sandboxName")) or
+                 title_cache.get(cache_key) or _epic_install_title(local))
         app = str(asset.get("appName") or (local or {}).get("app_name") or _epic_app_from_item(item) or rec.get("appName") or "").strip()
         if _epic_component_app(app, title):
             return None
@@ -3319,9 +3358,11 @@ def scan_epic_library():
         if item is None and not local:
             return None
         if not title:
-            title = "Fortnite" if app.casefold() == "fortnite" else app
+            title = "Fortnite" if app.casefold() == "fortnite" else _epic_readable_title(app)
         if not title:
-            return None
+            title = f"Juego de Epic Games ({cid[:8]})"
+        if item is not None and _epic_readable_title(item.get("title")):
+            learned_titles[cache_key] = title
 
         if not local and app:
             local = installed.get(("app", app))
@@ -3363,7 +3404,12 @@ def scan_epic_library():
         item = epic_catalog_item(token, ns, cid) if token else None
         if item is not None and not epic_item_is_game(item):
             continue
-        name = str((item or {}).get("title") or local.get("name") or app).strip()
+        cache_key = f"{ns}:{cid}"
+        name = (_epic_readable_title((item or {}).get("title")) or
+                title_cache.get(cache_key) or _epic_install_title(local) or
+                _epic_readable_title(app) or f"Juego de Epic Games ({cid[:8]})")
+        if item is not None and _epic_readable_title(item.get("title")):
+            learned_titles[cache_key] = name
         games.append({
             "key": f"epic:{ns}:{cid}", "name": name, "source": "epic", "source_id": f"{ns}:{cid}",
             "account_id": account_id,
@@ -3385,6 +3431,15 @@ def scan_epic_library():
         if old is None or score > old_score:
             by_title[k] = g
     games = sorted(by_title.values(), key=lambda x: x["name"].casefold())
+    if learned_titles:
+        title_cache.update(learned_titles)
+        try:
+            EPIC_TITLE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            temporary = EPIC_TITLE_CACHE_PATH.with_suffix(".tmp")
+            temporary.write_text(json.dumps(title_cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, EPIC_TITLE_CACHE_PATH)
+        except OSError:
+            log("No se pudo guardar la caché de títulos de Epic.")
     return games, f"{len(games)} juegos de tu biblioteca de Epic Games"
 
 
