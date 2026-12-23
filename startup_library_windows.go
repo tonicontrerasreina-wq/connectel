@@ -6,9 +6,28 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
+
+var epicOpaqueTitle = regexp.MustCompile(`(?i)^[0-9a-f]{24,64}$`)
+
+func cleanStartupGameTitles(games []gameFolder) {
+	for i := range games {
+		game := &games[i]
+		if game.Source != "epic" || !epicOpaqueTitle.MatchString(strings.TrimSpace(game.Name)) {
+			continue
+		}
+		folder := filepath.Base(strings.TrimRight(game.InstallPath, `/\\`))
+		if folder != "." && !epicOpaqueTitle.MatchString(folder) && !strings.EqualFold(folder, "Epic Games") && folder != "" {
+			game.Name = folder
+		} else {
+			game.Name = "Juego de Epic Games"
+		}
+	}
+}
 
 type savedLocalGame struct{ Play, Setup, Folder string }
 type savedStartupLibrary struct {
@@ -25,7 +44,10 @@ func mergeIncompleteStartupGames(previous, current []gameFolder) []gameFolder {
 	merged = append(merged, current...)
 	seen := make(map[string]bool, len(previous)+len(current))
 	identity := func(game gameFolder) string {
-		return game.Source + "\x00" + game.SourceID + "\x00" + game.Name
+		if game.SourceID != "" {
+			return game.Source + "\x00" + game.SourceID
+		}
+		return game.Source + "\x00" + game.Name
 	}
 	for _, game := range current {
 		seen[identity(game)] = true
@@ -59,6 +81,7 @@ func loadStartupLibrary() []gameFolder {
 	if json.Unmarshal(raw, &saved) != nil || len(saved.Games) == 0 {
 		return nil
 	}
+	cleanStartupGameTitles(saved.Games)
 	localGameState.Lock()
 	defer localGameState.Unlock()
 	if localGameState.roots != saved.Roots {

@@ -75,3 +75,16 @@ func TestIncompleteStartupScanKeepsGamesUntilAuthoritativeSnapshot(t *testing.T)
 		t.Fatalf("new game was not visible during the scan: %+v", added)
 	}
 }
+
+func TestEpicTitleCorrectionReplacesCachedOpaqueCard(t *testing.T) {
+	previous := []gameFolder{{Name: "2a86a842f0fa46d38228b4b701234567", Source: "epic", SourceID: "ns:game"}}
+	current := []gameFolder{{Name: "Rocket League", Source: "epic", SourceID: "ns:game"}}
+	merged := mergeIncompleteStartupGames(previous, current)
+	if len(merged) != 1 || merged[0].Name != "Rocket League" {
+		t.Fatalf("old Epic title survived corrected provider result: %+v", merged)
+	}
+	cleanStartupGameTitles(previous)
+	if previous[0].Name != "Juego de Epic Games" {
+		t.Fatalf("opaque Epic title remained in startup cache: %+v", previous)
+	}
+}
