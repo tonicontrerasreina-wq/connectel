@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	appVersion     = "4.183.14"
+	appVersion     = "4.183.15"
 	runtimeVersion = "py3119-v2"
 )
 

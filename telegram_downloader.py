@@ -4088,6 +4088,30 @@ def _ea_merge_visible_games(games, titles):
     return sorted(merged, key=lambda game: game["name"].casefold())
 
 
+def _ea_saved_library_titles(snapshot):
+    """Keep titles already confirmed by EA or a previous local installation."""
+    titles = []
+    seen = set()
+    for path in (snapshot, snapshot.with_suffix(snapshot.suffix + ".vault.bak"),
+                 APP_DIR / "providers_cache.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data = [game.get("name") for game in data.get("ea", [])
+                        if isinstance(game, dict)]
+            if not isinstance(data, list):
+                continue
+            for value in data:
+                title = str(value).strip() if isinstance(value, str) else ""
+                key = _ea_title_key(title)
+                if 2 <= len(title) <= 180 and key and key not in seen:
+                    titles.append(title)
+                    seen.add(key)
+        except (OSError, ValueError, TypeError):
+            continue
+    return titles
+
+
 def scan_ea_library(titles=None):
     """Merge the official EA collection with verified Windows installations."""
     if os.name != "nt" or winreg is None:
@@ -4110,25 +4134,30 @@ def scan_ea_library(titles=None):
     if titles is None:
         titles = _ea_visible_library()
     snapshot = APP_DIR / "ea_library_titles.json"
-    # An empty accessibility read while an installation is being staged can
-    # be a transient loading view. Preserve the last non-empty snapshot.
-    if titles is None or not titles:
-        previous = []
-        for path in (snapshot, snapshot.with_suffix(snapshot.suffix + ".vault.bak")):
-            try:
-                value = json.loads(path.read_text(encoding="utf-8"))
-                previous = [s for s in value if isinstance(s, str)] if isinstance(value, list) else []
-                if previous: break
-            except (OSError, ValueError):
-                pass
-        message = ("Última biblioteca sincronizada. Abre Biblioteca en EA app para actualizarla."
-                   if previous else "Abre Biblioteca en EA app con tu cuenta y pulsa Sincronizar EA app.")
-        return _ea_merge_visible_games(games, previous), message
+    # The accessibility reader can return a partial non-empty view while EA
+    # refreshes its collection. Never interpret absence there as unownership.
+    previous = _ea_saved_library_titles(snapshot)
+    all_titles = list(previous)
+    seen = {_ea_title_key(title) for title in all_titles}
+    for title in list(titles or []) + [game["name"] for game in games]:
+        key = _ea_title_key(title)
+        if key and key not in seen:
+            all_titles.append(title)
+            seen.add(key)
     try:
-        _atomic_write_json(snapshot, titles)
-    except OSError:
-        pass
-    merged = _ea_merge_visible_games(games, titles)
+        persisted = json.loads(snapshot.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        persisted = []
+    if all_titles != persisted:
+        try:
+            _atomic_write_json(snapshot, all_titles)
+        except OSError:
+            pass
+    if titles is None or not titles:
+        message = ("Última biblioteca sincronizada. Abre Biblioteca en EA app para actualizarla."
+                   if all_titles else "Abre Biblioteca en EA app con tu cuenta y pulsa Sincronizar EA app.")
+        return _ea_merge_visible_games(games, all_titles), message
+    merged = _ea_merge_visible_games(games, all_titles)
     return merged, f"{len(merged)} juegos detectados · {len(games)} instalados"
 
 

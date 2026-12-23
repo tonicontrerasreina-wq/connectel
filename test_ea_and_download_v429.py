@@ -95,6 +95,38 @@ class EAAndDownloadTests(unittest.TestCase):
             self.assertEqual({g['name'] for g in games}, {'EA Example', 'Another Game'})
             self.assertTrue(next(g for g in games if g['name'] == 'EA Example')['installing'])
 
+    def test_ea_partial_nonempty_view_keeps_uninstalled_library_game(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'ea_library_titles.json').write_text(
+                '["Installed Before", "Still Visible"]', encoding='utf-8')
+            with (patch.object(app, 'APP_DIR', root),
+                  patch.object(app, '_ea_install_roots', return_value=[]),
+                  patch.object(app, '_ea_registry_records', return_value=[]),
+                  patch.object(app, '_ea_uninstall_records', return_value=[]),
+                  patch.object(app, '_ea_origin_manifest_records', return_value=[])):
+                games, _ = app.scan_ea_library(titles=['Still Visible'])
+            by_name = {game['name']: game for game in games}
+            self.assertEqual(set(by_name), {'Installed Before', 'Still Visible'})
+            self.assertFalse(by_name['Installed Before']['installed'])
+            self.assertEqual(json.loads((root / 'ea_library_titles.json').read_text(encoding='utf-8')),
+                             ['Installed Before', 'Still Visible'])
+
+    def test_ea_provider_cache_restores_title_after_uninstall(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'providers_cache.json').write_text(
+                '{"ea":[{"name":"Previously Installed","installed":true}]}', encoding='utf-8')
+            with (patch.object(app, 'APP_DIR', root),
+                  patch.object(app, '_ea_install_roots', return_value=[]),
+                  patch.object(app, '_ea_registry_records', return_value=[]),
+                  patch.object(app, '_ea_uninstall_records', return_value=[]),
+                  patch.object(app, '_ea_origin_manifest_records', return_value=[])):
+                games, _ = app.scan_ea_library(titles=['Another Game'])
+            self.assertEqual({game['name'] for game in games}, {'Previously Installed', 'Another Game'})
+            self.assertFalse(next(game for game in games if game['name'] == 'Previously Installed')['installed'])
+            self.assertIn('Previously Installed', json.loads((root / 'ea_library_titles.json').read_text(encoding='utf-8')))
+
     def test_staged_install_stays_visible_and_does_not_claim_playable(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
