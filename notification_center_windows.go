@@ -227,6 +227,15 @@ func activeNotificationJobs() []downloadJob {
 	return jobs
 }
 
+func openNotificationEntry(entry notificationEntry) bool {
+	name := strings.SplitN(entry.Detail," · ",2)[0]
+	game, ok := notificationGame(entry.Source,entry.SourceID,name)
+	if !ok { return false }
+	notificationPanelOpen = false
+	openGameDetails(game)
+	return true
+}
+
 func drawNotificationCenter(hdc uintptr, w, h int) {
 	notificationBellBounds = rect{int32(w - 67), int32(h - 69), int32(w - 19), int32(h - 21)}
 	notificationPanelBounds = rect{}
@@ -318,7 +327,21 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 }
 
 func handleNotificationClick(x, y int) bool {
-	if inRect(x,y,notificationBellBounds) || inRect(x,y,notificationPopupBounds) {
+	if inRect(x,y,notificationPopupBounds) {
+		notificationCenter.Lock()
+		var latest notificationEntry
+		if n := len(notificationCenter.Entries); n > 0 {
+			latest = notificationCenter.Entries[n-1]
+			notificationCenter.Entries[n-1].Read = true
+			saveNotificationsLocked()
+		}
+		notificationCenter.Unlock()
+		if openNotificationEntry(latest) { return true }
+		openNotificationPanel()
+		pInvalidateRect.Call(mainHWND,0,0)
+		return true
+	}
+	if inRect(x,y,notificationBellBounds) {
 		notificationPanelOpen = !notificationPanelOpen
 		if notificationPanelOpen { openNotificationPanel(); notificationScroll = 0 }
 		startNotificationBellAnimation()
@@ -352,12 +375,7 @@ func handleNotificationClick(x, y int) bool {
 				var entry notificationEntry
 				for _, candidate := range notificationCenter.Entries { if candidate.ID == hit.entryID { entry = candidate; break } }
 				notificationCenter.Unlock()
-				name := strings.SplitN(entry.Detail," · ",2)[0]
-				if game,ok := notificationGame(entry.Source,entry.SourceID,name); ok {
-					notificationPanelOpen = false
-					openGameDetails(game)
-					return true
-				}
+				if openNotificationEntry(entry) { return true }
 				return true
 			}
 		}
