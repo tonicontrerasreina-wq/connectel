@@ -91,13 +91,6 @@ func moveDetailImage(forward bool) {
 var pShellExecuteDetails = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
 
 func openGameDetails(g gameFolder) {
-	if frameBuffer != nil {
-		x, y := glassMouse.X, glassMouse.Y
-		if x < 0 || y < 0 {
-			x, y = int32(frameBuffer.width/2), int32(frameBuffer.height/2)
-		}
-		startRadialTransition(x, y)
-	}
 	scrollAnimating = false
 	detailGame = &g
 	detailImage = 0
