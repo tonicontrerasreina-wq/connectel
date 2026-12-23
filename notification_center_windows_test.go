@@ -71,3 +71,17 @@ func TestNotificationPanelBlocksUnderlyingControlsAndShakesOnClose(t *testing.T)
 		t.Fatal("bell did not shake when closing the panel")
 	}
 }
+
+func TestOpeningNotificationsMarksHistoryRead(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	notificationCenter.Lock()
+	previous := notificationCenter.savedNotifications
+	previousOpen := notificationPanelOpen
+	notificationCenter.savedNotifications = savedNotifications{KnownGames: map[string]bool{}, KnownJobs: map[string]bool{}, Entries: []notificationEntry{{ID: "new", Title: "Nuevo juego añadido", Detail: "Example"}}}
+	notificationCenter.Unlock()
+	t.Cleanup(func() { notificationCenter.Lock(); notificationCenter.savedNotifications = previous; notificationCenter.Unlock(); notificationPanelOpen = previousOpen })
+	openNotificationPanel()
+	if !notificationCenter.Entries[0].Read { t.Fatal("opening the panel did not mark the notification read") }
+	loadNotifications()
+	if !notificationCenter.Entries[0].Read { t.Fatal("read state was not persisted") }
+}

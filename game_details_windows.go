@@ -340,7 +340,8 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		}
 	}
 	ns.RUnlock()
-	job, show := visibleDownloadJob()
+	// Active downloads live inside the notification center.
+	job, show := downloadJob{}, false
 	var notice rect
 	if show {
 		notice = downloadNoticeBounds(w, h, downloadMinimized[job.ID] && !downloadFinished(job))

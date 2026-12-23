@@ -2750,7 +2750,8 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	}
 	startX := sidebarW + 24
 	footer := h - 16
-	job, showProgress := visibleDownloadJob()
+	// Active downloads live inside the notification center.
+	job, showProgress := downloadJob{}, false
 	var notice rect
 	if showProgress {
 		notice = downloadNoticeBounds(w, h, downloadMinimized[job.ID] && !downloadFinished(job))
