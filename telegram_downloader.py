@@ -6,6 +6,8 @@ import errno
 import struct
 import urllib.request
 import urllib.error
+import http.client
+import ssl
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 import json
@@ -2905,16 +2907,67 @@ def epic_request_token(params):
     )
 
 
+class EpicSessionExpired(RuntimeError):
+    """Epic rejected the stored login; only the user can fix it."""
+
+
+def _epic_is_transient(exc):
+    """Connection cuts and busy servers say nothing about the user's login."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 425, 429} or exc.code >= 500
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError,
+                            http.client.HTTPException))
+
+
+def epic_retry(call, *, attempts=3, sleep=time.sleep):
+    for attempt in range(attempts):
+        try:
+            return call()
+        except Exception as exc:
+            if attempt + 1 >= attempts or not _epic_is_transient(exc):
+                raise
+            sleep(0.6 * (attempt + 1) ** 2)
+
+
+_EPIC_TOKEN_LOCK = threading.Lock()
+_EPIC_TOKEN = {}
+
+
+def epic_forget_access_token():
+    with _EPIC_TOKEN_LOCK:
+        _EPIC_TOKEN.clear()
+
+
 def epic_login_with_refresh():
+    """Reuse the access token until shortly before it expires.
+
+    Epic rotates the refresh token on every use. Renewing it for each automatic
+    sync made any dropped connection able to break the stored login.
+    """
     session = load_epic_session()
     refresh = session.get("refresh_token")
     if not refresh:
         raise RuntimeError("Epic no está conectado")
-    data = epic_request_token({"grant_type": "refresh_token", "refresh_token": refresh})
-    if not data.get("access_token"):
-        raise RuntimeError("Epic no devolvió un access token")
-    save_epic_session({"refresh_token": data.get("refresh_token") or refresh, "account_id": data.get("account_id")})
-    return data["access_token"]
+    with _EPIC_TOKEN_LOCK:
+        if _EPIC_TOKEN.get("refresh") == refresh and time.monotonic() < _EPIC_TOKEN.get("until", 0):
+            return _EPIC_TOKEN["access"]
+        try:
+            data = epic_retry(lambda: epic_request_token({"grant_type": "refresh_token", "refresh_token": refresh}))
+        except urllib.error.HTTPError as exc:
+            if exc.code in {400, 401, 403}:
+                raise EpicSessionExpired("la sesión ha caducado") from exc
+            raise
+        if not data.get("access_token"):
+            raise RuntimeError("Epic no devolvió un access token")
+        current = data.get("refresh_token") or refresh
+        save_epic_session({"refresh_token": current, "account_id": data.get("account_id") or session.get("account_id")})
+        try:
+            lifetime = float(data.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            lifetime = 0
+        _EPIC_TOKEN.update(refresh=current, access=data["access_token"],
+                           until=time.monotonic() + max(0, lifetime - 300))
+        return data["access_token"]
 
 
 def epic_playtime_seconds(access_token, account_id, *, cache_path=None, fetch=None, now=None):
@@ -2975,7 +3028,7 @@ def epic_catalog_item(access_token, namespace, catalog_id):
         + urlencode({"id": str(catalog_id), "includeDLCDetails": "true", "includeMainGameDetails": "true", "country": "ES", "locale": "es-ES"})
     )
     try:
-        obj = http_json(url, headers={"Authorization": f"bearer {access_token}"}, timeout=20)
+        obj = epic_retry(lambda: http_json(url, headers={"Authorization": f"bearer {access_token}"}, timeout=20))
         item = obj.get(str(catalog_id)) if isinstance(obj, dict) else None
         return item if isinstance(item, dict) else None
     except Exception:
@@ -3107,10 +3160,8 @@ def epic_library_records(access_token):
         params = {"includeMetadata": "true"}
         if cursor:
             params["cursor"] = cursor
-        obj = http_json(
-            EPIC_LIBRARY_URL + "?" + urlencode(params),
-            headers={"Authorization": f"bearer {access_token}"}, timeout=30,
-        )
+        url = EPIC_LIBRARY_URL + "?" + urlencode(params)
+        obj = epic_retry(lambda: http_json(url, headers={"Authorization": f"bearer {access_token}"}, timeout=30))
         if not isinstance(obj, dict):
             break
         batch = obj.get("records") or []
@@ -3150,6 +3201,61 @@ def epic_installation_ledgers():
     if local:
         roots.append(Path(local) / "com.epicgames.eglv2")
     return tuple(root / "installations.jsonl" for root in dict.fromkeys(roots))
+
+
+def _windows_drives():
+    if os.name != "nt":
+        return []
+    try:
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        # DRIVE_FIXED only: never wake network shares or empty card readers.
+        return [Path(f"{chr(65 + i)}:\\") for i in range(26) if mask >> i & 1
+                and ctypes.windll.kernel32.GetDriveTypeW(f"{chr(65 + i)}:\\") == 3]
+    except (AttributeError, OSError):
+        return []
+
+
+def _epic_folder_games(roots=None, library=None):
+    """Match Epic game folders on disk with the last synchronized library.
+
+    Folders only prove that a game is installed. The build name stored inside
+    (``SugarStaging`` for Rocket League) is not the launcher identifier, so the
+    identity always comes from the library.
+    """
+    if library is None:
+        library = load_provider_cache().get("epic") or []
+    if roots is None:
+        roots = [Path(os.environ[name]) / "Epic Games" for name in ("ProgramFiles", "ProgramFiles(x86)")
+                 if os.environ.get(name)]
+        for drive in _windows_drives():
+            roots += [drive / "Epic Games", drive / "Program Files" / "Epic Games", drive / "Games"]
+    folders = {}
+    for root in dict.fromkeys(roots):
+        try:
+            for folder in list(root.iterdir())[:300]:
+                store = folder / ".egstore"
+                if next(store.glob("*.manifest"), None) and not any((store / n).exists() for n in ("Pending", "bps")):
+                    folders.setdefault(_epic_folder_key(folder.name), folder)
+        except OSError:
+            continue
+    rows = {}
+    for game in library:
+        parts = str(game.get("launcher_id") or "").split(":") if isinstance(game, dict) else []
+        if len(parts) != 3 or not all(parts):
+            continue
+        old = Path(str(game.get("install_path") or "")).name
+        folder = folders.get(_epic_folder_key(old)) or folders.get(_epic_folder_key(game.get("name")))
+        if not folder:
+            continue
+        ns, cid, app = parts
+        rows[(ns, cid)] = rows[("app", app)] = {
+            "namespace": ns, "catalog_id": cid, "app_name": app, "path": str(folder),
+            "name": str(game.get("name") or ""), "manifest_path": "", "installing": False}
+    return rows
+
+
+def _epic_folder_key(name):
+    return re.sub(r"[^a-z0-9]", "", normalize_text(str(name or "")))
 
 
 def epic_installed_games(include_incomplete=False):
@@ -3224,7 +3330,11 @@ def epic_installed_games(include_incomplete=False):
                "installing": incomplete}
         out[(ns, cid)] = row
         out[("app", app)] = row
+    # Neither database exists (moved or renamed by a launcher update).
+    if not latest and not out:
+        out.update(_epic_folder_games())
     return out
+
 
 def _atomic_write_json(path: Path, obj):
     """Atomically replace a JSON file while preserving a one-file backup."""
@@ -3282,6 +3392,45 @@ def epic_open_game(source_id, launcher_id, action, installed_games=None):
     open_launcher_uri(epic_game_uri(source_id, launcher_id, action, installed_games))
 
 
+def _epic_offline_library(exc):
+    """Last synchronized library with the install state read from this PC."""
+    expired = isinstance(exc, EpicSessionExpired)
+    log(f"Epic online sync unavailable ({type(exc).__name__}); using the last synchronized library")
+    installed = epic_installed_games(include_incomplete=True)
+    games = []
+    seen = set()
+    for old in load_provider_cache().get("epic") or []:
+        if not isinstance(old, dict) or not old.get("source_id"):
+            continue
+        game = dict(old)
+        app = str(game.get("launcher_id") or "").rsplit(":", 1)[-1]
+        local = installed.get(tuple(str(game["source_id"]).split(":", 1))) or installed.get(("app", app))
+        game.update(installed=bool(local) and not local.get("installing", False),
+                    installing=bool((local or {}).get("installing")),
+                    install_path=str((local or {}).get("path") or ""))
+        seen.add(app.casefold())
+        games.append(game)
+    for local in installed.values():
+        app, ns, cid = (str(local.get(k) or "") for k in ("app_name", "namespace", "catalog_id"))
+        if not app or not ns or not cid or app.casefold() in seen or ns.casefold() in {"ue", "unrealengine"}:
+            continue
+        name = _epic_load_title_cache().get(f"{ns}:{cid}") or _epic_install_title(local) or _epic_readable_title(app)
+        if not name or _epic_component_app(app, name):
+            continue
+        seen.add(app.casefold())
+        games.append({
+            "key": f"epic:{ns}:{cid}", "name": name, "source": "epic", "source_id": f"{ns}:{cid}",
+            "launcher_id": f"{ns}:{cid}:{app}", "installed": not local.get("installing", False),
+            "installing": bool(local.get("installing")), "install_path": str(local.get("path") or ""),
+            "file_count": 0, "total_size": 0, "part_count": 0, "min_part": None,
+            "max_part": None, "latest_date": None, "categories": {},
+        })
+    games.sort(key=lambda g: str(g.get("name") or "").casefold())
+    if expired:
+        return games, "La sesión de Epic ha caducado. Vuelve a conectarla en Ajustes."
+    return games, "Sin conexión con Epic. Mostrando tu última biblioteca; se reintentará sola."
+
+
 def scan_epic_library():
     """Synchronize the user's Epic *library*, then mark local install state.
 
@@ -3290,16 +3439,31 @@ def scan_epic_library():
     card says INSTALADO.  The launcher asset feed supplements missing/special
     free-to-play titles such as Fortnite.
     """
-    token = epic_login_with_refresh() if load_epic_session().get("refresh_token") else ""
+    connected = bool(load_epic_session().get("refresh_token"))
+    try:
+        token = epic_login_with_refresh() if connected else ""
+        try:
+            records = epic_library_records(token) if token else []
+        except urllib.error.HTTPError as exc:
+            if exc.code != 401:
+                raise
+            epic_forget_access_token()
+            token = epic_login_with_refresh()
+            records = epic_library_records(token)
+    except Exception as exc:
+        if not (isinstance(exc, EpicSessionExpired) or _epic_is_transient(exc)):
+            raise
+        return _epic_offline_library(exc)
     account_id = str(load_epic_session().get("account_id") or "")
     playtimes = epic_playtime_seconds(token, account_id) if account_id else {}
-    records = epic_library_records(token) if token else []
+    previous = {str(g.get("source_id") or ""): g for g in load_provider_cache().get("epic") or []
+                if isinstance(g, dict)}
     assets = []
     try:
-        assets_obj = http_json(
+        assets_obj = epic_retry(lambda: http_json(
             EPIC_ASSETS_URL + "?" + urlencode({"label": "Live"}),
             headers={"Authorization": f"bearer {token}"}, timeout=30,
-        ) if token else []
+        )) if token else []
         assets = assets_obj if isinstance(assets_obj, list) else (assets_obj.get("elements") if isinstance(assets_obj, dict) else [])
         assets = [a for a in (assets or []) if isinstance(a, dict)]
     except Exception:
@@ -3354,8 +3518,11 @@ def scan_epic_library():
         if _epic_component_app(app, title):
             return None
 
-        # A catalog miss is allowed only for a valid local base-game manifest.
-        if item is None and not local:
+        # A catalog miss is allowed for a valid local base-game manifest and for
+        # a title Epic already confirmed as a game: a dropped request must not
+        # remove an owned game from the library.
+        known = previous.get(cache_key)
+        if item is None and not local and not title_cache.get(cache_key) and not known:
             return None
         if not title:
             title = "Fortnite" if app.casefold() == "fortnite" else _epic_readable_title(app)
@@ -3373,7 +3540,7 @@ def scan_epic_library():
             "launcher_id": launcher_id, "installed": bool(local) and not local.get("installing", False),
             "playtime_minutes": epic_game_playtime_minutes(playtimes, app),
             "installing": bool((local or {}).get("installing")),
-            "metadata": epic_game_metadata(item),
+            "metadata": epic_game_metadata(item) or (known or {}).get("metadata"),
             "install_path": str((local or {}).get("path") or ""),
             "file_count": 0, "total_size": 0, "part_count": 0, "min_part": None,
             "max_part": None, "latest_date": None, "categories": {},
@@ -3905,6 +4072,46 @@ def _ea_config_install_roots():
     return roots
 
 
+def _ea_install_data():
+    """Games EA app has prepared on this PC: {title key: (title, content id)}.
+
+    EA keeps ProgramData\\EA Desktop\\InstallData\\<title>\\base-<content id>
+    even after uninstalling, so this proves the title, never the installation.
+    """
+    root = Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "EA Desktop" / "InstallData"
+    found = {}
+    try:
+        folders = [p for p in root.iterdir() if p.is_dir()][:500]
+    except OSError:
+        return found
+    for folder in folders:
+        try:
+            ids = sorted(p.name[5:] for p in folder.iterdir() if p.is_dir() and p.name.startswith("base-"))
+        except OSError:
+            continue
+        ids = [value for value in ids if re.fullmatch(r"[A-Za-z0-9._:-]{2,180}", value)]
+        key = _ea_title_key(folder.name)
+        if ids and key:
+            found[key] = (folder.name, ids[0])
+    return found
+
+
+def _ea_install_data_records(install_data, roots=None):
+    """Look for those titles in the usual folders of every fixed drive."""
+    if roots is None:
+        roots = list(_ea_install_roots())
+        for drive in _windows_drives():
+            roots += [drive / "EA Games", drive / "Program Files" / "EA Games", drive / "Origin Games",
+                      drive / "Games", drive]
+    records = []
+    for title, content_id in install_data.values():
+        for root in dict.fromkeys(roots):
+            folder = Path(root) / title
+            if (folder / "__Installer" / "installerdata.xml").is_file():
+                records.append((title, str(folder), content_id, "EA install data"))
+    return records
+
+
 def _ea_install_roots():
     """Discover installation roots, including configured folders on other drives."""
     roots = []
@@ -4008,7 +4215,7 @@ def write_ea_diagnostic(report):
     """Safe to share: no game names, paths, credentials, usernames or IDs."""
     path = APP_DIR / "ea_diagnostico.txt"
     keys = ("install_roots", "filesystem_candidates", "ea_registry_candidates",
-            "uninstall_candidates", "origin_candidates", "confirmed_games", "reason")
+            "uninstall_candidates", "origin_candidates", "install_data_titles", "confirmed_games", "reason")
     lines = ["TelegramVault EA app · diagnóstico v4.30", "No contiene rutas, nombres, cuentas ni contraseñas."]
     lines += [f"{key}: {report.get(key, 0)}" for key in keys]
     try:
@@ -4031,7 +4238,8 @@ def ea_local_signature():
                     markers.append((str(folder), _ea_has_staged_files(folder), _ea_executable_exists(folder)))
         except (OSError, ValueError):
             pass
-    return (_dir_marker(origin, "*/*.mfst"),) + tuple(markers)
+    prepared = Path(os.getenv("PROGRAMDATA") or r"C:\ProgramData") / "EA Desktop" / "InstallData"
+    return (_dir_marker(origin, "*/*.mfst"), _dir_marker(prepared, "*/base-*")) + tuple(markers)
 
 
 def _ea_resolve_records(records):
@@ -4088,6 +4296,15 @@ def _ea_merge_visible_games(games, titles):
     return sorted(merged, key=lambda game: game["name"].casefold())
 
 
+def _ea_add_content_ids(games, install_data):
+    """With EA's own identifier, Instalar opens the right game directly."""
+    for game in games:
+        known = install_data.get(_ea_title_key(game["name"]))
+        if known and not game.get("content_id"):
+            game["content_id"] = known[1]
+    return games
+
+
 def _ea_saved_library_titles(snapshot):
     """Keep titles already confirmed by EA or a previous local installation."""
     titles = []
@@ -4121,11 +4338,14 @@ def scan_ea_library(titles=None):
     registry = _ea_registry_records()
     uninstall = _ea_uninstall_records()
     origin = _ea_origin_manifest_records()
-    games = _ea_resolve_records(filesystem + registry + uninstall + origin)
+    install_data = _ea_install_data()
+    prepared = _ea_install_data_records(install_data)
+    games = _ea_resolve_records(filesystem + registry + uninstall + origin + prepared)
     report = {
         "install_roots": len(roots), "filesystem_candidates": len(filesystem),
         "ea_registry_candidates": len(registry), "uninstall_candidates": len(uninstall),
-        "origin_candidates": len(origin), "confirmed_games": len(games),
+        "origin_candidates": len(origin), "install_data_titles": len(install_data),
+        "confirmed_games": len(games),
         "reason": ("instalaciones_confirmadas" if games else
                    "sin_carpetas_de_juegos_detectadas" if not roots else
                    "sin_instalaciones_verificadas"),
@@ -4139,7 +4359,7 @@ def scan_ea_library(titles=None):
     previous = _ea_saved_library_titles(snapshot)
     all_titles = list(previous)
     seen = {_ea_title_key(title) for title in all_titles}
-    for title in list(titles or []) + [game["name"] for game in games]:
+    for title in list(titles or []) + [game["name"] for game in games] + [t for t, _ in install_data.values()]:
         key = _ea_title_key(title)
         if key and key not in seen:
             all_titles.append(title)
@@ -4156,8 +4376,8 @@ def scan_ea_library(titles=None):
     if titles is None or not titles:
         message = ("Última biblioteca sincronizada. Abre Biblioteca en EA app para actualizarla."
                    if all_titles else "Abre Biblioteca en EA app con tu cuenta y pulsa Sincronizar EA app.")
-        return _ea_merge_visible_games(games, all_titles), message
-    merged = _ea_merge_visible_games(games, all_titles)
+        return _ea_add_content_ids(_ea_merge_visible_games(games, all_titles), install_data), message
+    merged = _ea_add_content_ids(_ea_merge_visible_games(games, all_titles), install_data)
     return merged, f"{len(merged)} juegos detectados · {len(games)} instalados"
 
 
