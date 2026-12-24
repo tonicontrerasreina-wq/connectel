@@ -7,8 +7,10 @@ import (
 	"context"
 	_ "golang.org/x/image/webp"
 	"image"
+	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -32,12 +34,37 @@ var artworkVersion atomic.Uint64
 
 const decodedArtworkBudget = 128 << 20
 
-func mixArtworkChannel(a, b, c, d uint32, fx, fy float64) byte {
+func mixArtworkChannel(a, b, c, d byte, fx, fy float64) byte {
 	top := float64(a)*(1-fx) + float64(b)*fx
 	bottom := float64(c)*(1-fx) + float64(d)*fx
-	return byte((top*(1-fy) + bottom*fy) / 257)
+	return byte(top*(1-fy) + bottom*fy + 0.5)
 }
 
+// artworkRows converts source rows to RGBA through the fast paths of
+// image/draw. Reading every pixel through image.Image allocated four colours
+// per output pixel. Bilinear sampling only needs two rows at a time.
+type artworkRows struct {
+	source image.Image
+	rows   [2]*image.RGBA
+	index  [2]int
+}
+
+func newArtworkRows(source image.Image) *artworkRows {
+	width := source.Bounds().Dx()
+	return &artworkRows{source: source, index: [2]int{-1, -1},
+		rows: [2]*image.RGBA{image.NewRGBA(image.Rect(0, 0, width, 1)), image.NewRGBA(image.Rect(0, 0, width, 1))}}
+}
+
+// row returns row y; consecutive rows never share a buffer.
+func (a *artworkRows) row(y int) []byte {
+	slot := y & 1
+	if a.index[slot] != y {
+		origin := a.source.Bounds().Min
+		draw.Draw(a.rows[slot], a.rows[slot].Rect, a.source, image.Pt(origin.X, origin.Y+y), draw.Src)
+		a.index[slot] = y
+	}
+	return a.rows[slot].Pix
+}
 func bitmapBytes(b *gameBitmap) int {
 	if b == nil {
 		return 0
@@ -110,34 +137,36 @@ func decodeArtwork(raw []byte) *gameBitmap {
 		return nil
 	}
 	bmp := &gameBitmap{width: w, height: h, pixels: make([]byte, w*h*4), used: time.Now()}
-	bounds := img.Bounds()
+	rows := newArtworkRows(img)
+	columns := make([]struct {
+		left, right int
+		fraction    float64
+	}, w)
+	for x := range columns {
+		sx := math.Max(0, (float64(x)+0.5)*float64(cfg.Width)/float64(w)-0.5)
+		left := int(sx)
+		columns[x].left, columns[x].right = left*4, min(left+1, cfg.Width-1)*4
+		columns[x].fraction = sx - float64(left)
+	}
 	// Bilinear resampling avoids the blocky nearest-neighbour artifacts that
 	// were especially noticeable on box art with text and fine line work.
 	for y := 0; y < h; y++ {
-		sy := (float64(y)+0.5)*float64(cfg.Height)/float64(h) - 0.5
+		sy := math.Max(0, (float64(y)+0.5)*float64(cfg.Height)/float64(h)-0.5)
 		y0 := int(sy)
 		fy := sy - float64(y0)
-		if sy <= 0 {
-			y0, fy = 0, 0
+		upper := rows.row(y0)
+		lower := upper
+		if y0+1 < cfg.Height {
+			lower = rows.row(y0 + 1)
 		}
-		y1 := min(y0+1, cfg.Height-1)
-		for x := 0; x < w; x++ {
-			sx := (float64(x)+0.5)*float64(cfg.Width)/float64(w) - 0.5
-			x0 := int(sx)
-			fx := sx - float64(x0)
-			if sx <= 0 {
-				x0, fx = 0, 0
-			}
-			x1 := min(x0+1, cfg.Width-1)
-			c00r, c00g, c00b, _ := img.At(bounds.Min.X+x0, bounds.Min.Y+y0).RGBA()
-			c10r, c10g, c10b, _ := img.At(bounds.Min.X+x1, bounds.Min.Y+y0).RGBA()
-			c01r, c01g, c01b, _ := img.At(bounds.Min.X+x0, bounds.Min.Y+y1).RGBA()
-			c11r, c11g, c11b, _ := img.At(bounds.Min.X+x1, bounds.Min.Y+y1).RGBA()
-			off := (y*w + x) * 4
-			bmp.pixels[off] = mixArtworkChannel(c00b, c10b, c01b, c11b, fx, fy)
-			bmp.pixels[off+1] = mixArtworkChannel(c00g, c10g, c01g, c11g, fx, fy)
-			bmp.pixels[off+2] = mixArtworkChannel(c00r, c10r, c01r, c11r, fx, fy)
-			bmp.pixels[off+3] = 0xff
+		out := bmp.pixels[y*w*4 : (y+1)*w*4]
+		for x, column := range columns {
+			l, r, fx := column.left, column.right, column.fraction
+			off := x * 4
+			out[off] = mixArtworkChannel(upper[l+2], upper[r+2], lower[l+2], lower[r+2], fx, fy)
+			out[off+1] = mixArtworkChannel(upper[l+1], upper[r+1], lower[l+1], lower[r+1], fx, fy)
+			out[off+2] = mixArtworkChannel(upper[l], upper[r], lower[l], lower[r], fx, fy)
+			out[off+3] = 0xff
 		}
 	}
 	bmp = trimArtworkBlackBars(bmp)

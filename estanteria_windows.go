@@ -205,6 +205,8 @@ func disposeShelf() {
 		s.close()
 	}
 	shelf.covers, shelf.books, shadeTiles = nil, nil, map[string]*glassSurface{}
+	downloadHero.surface.close()
+	downloadHero.surface = nil
 }
 
 func showsShelf(filter, query string, games int) bool {
@@ -640,8 +642,12 @@ func handleShelfAction(hit hitRect, dbl bool) bool {
 		}[hit.Key]
 		go actionPost(action[0], map[string]any{"job_id": hit.Text}, action[1])
 	case "job_open":
-		if game, ok := notificationGame("", "", hit.Text); ok {
+		if game, ok := downloadGame(downloadJob{Game: hit.Text}); ok {
 			openGameDetails(game)
+		}
+	case "job_folder":
+		if !dbl {
+			go actionPost("/api/open-folder", map[string]any{"game": hit.Text}, "Carpeta abierta")
 		}
 	default:
 		return false
@@ -704,111 +710,4 @@ func downloadDetail(job downloadJob) string {
 		detail += fmt.Sprintf("%.1f MB/s", job.SpeedMBps)
 	}
 	return detail
-}
-
-// drawDownloadsPage lists this session's downloads, the active one first.
-func drawDownloadsPage(hdc uintptr, w, h int) {
-	left, right, top, bottom := 234, w-24, 84, h-16
-	ns.RLock()
-	jobs := make([]downloadJob, 0, len(ns.Jobs))
-	for _, job := range ns.Jobs {
-		jobs = append(jobs, job)
-	}
-	scroll := ns.ScrollY
-	ns.RUnlock()
-	sort.Slice(jobs, func(i, j int) bool {
-		if a, b := downloadFinished(jobs[i]), downloadFinished(jobs[j]); a != b {
-			return b
-		}
-		return jobs[i].CreatedAt > jobs[j].CreatedAt
-	})
-	if len(jobs) == 0 {
-		text(hdc, "No hay descargas ahora mismo", rect{int32(left), int32(h/2 - 50), int32(right), int32(h/2 - 10)}, fontTitle, cText, dtCenter|dtVCenter|dtSingleLine)
-		text(hdc, "Elige un juego de Telegram y pulsa Descargar. Aquí verás cómo avanza.", rect{int32(left), int32(h/2 - 6), int32(right), int32(h/2 + 24)}, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
-		return
-	}
-	const heroHeight, rowHeight = 300, 98
-	hero := !downloadFinished(jobs[0])
-	total := 12 + len(jobs)*rowHeight
-	if hero {
-		total += heroHeight + 18 - rowHeight
-	}
-	maxScroll := max(0, total-(bottom-top))
-	scroll = min(scroll, maxScroll)
-	ns.Lock()
-	ns.ScrollY, ns.MaxScroll = scroll, maxScroll
-	ns.Unlock()
-	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
-	button := func(r rect, label, key, value string, accent bool) {
-		drawButton(hdc, r, label, accent)
-		actionHits = append(actionHits, hitRect{R: visibleCardRect(r, top, bottom), Key: key, Text: value})
-	}
-	controls := func(job downloadJob, right, y int32) {
-		button(rect{right - 110, y, right, y + 40}, "Cancelar", "job_cancel", job.ID, false)
-		if job.Status == "paused" {
-			button(rect{right - 230, y, right - 120, y + 40}, "Reanudar", "job_resume", job.ID, true)
-		} else {
-			button(rect{right - 230, y, right - 120, y + 40}, "Pausar", "job_pause", job.ID, true)
-		}
-	}
-	drawScrollableLayer(hdc, rect{210, int32(top), int32(w), int32(bottom)}, func() {
-		y := int32(top + 12 - scroll)
-		for i, job := range jobs {
-			game, known := notificationGame("", "", job.Name)
-			cover := ""
-			if known {
-				requestGameMetadata(game)
-				cover = cardGameCover(game, right-left, heroHeight)
-			}
-			percent := downloadPercent(job)
-			if i == 0 && hero {
-				ambient.target = cover
-				r := rect{int32(left), y, int32(right), y + heroHeight}
-				roundFill(hdc, r, cPanel2, 28)
-				drawRoundedArtwork(hdc, r, cover, false, 28)
-				saved := glassClip(hdc, r, 28)
-				glassBlend(hdc, r, shadeTile("open"), 255)
-				glassBlend(hdc, r, shadeTile("left"), 255)
-				pRestoreDC.Call(hdc, saved)
-				strokeRound(hdc, r, cLine, 1, 28)
-				white := rgb(255, 255, 255)
-				soft := rgb(213, 220, 242)
-				text(hdc, downloadLabel(job), rect{r.Left + 28, y + 22, r.Right - 28, y + 46}, fontCard, soft, dtLeft|dtVCenter|dtSingleLine)
-				text(hdc, job.Name, rect{r.Left + 28, y + 48, r.Right - 28, y + 94}, fontHero, white, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-				text(hdc, fmt.Sprintf("%d %%", int(percent)), rect{r.Left + 28, y + 158, r.Left + 260, y + 242}, fontBig, white, dtLeft|dtVCenter|dtSingleLine)
-				text(hdc, downloadDetail(job), rect{r.Left + 268, y + 196, r.Right - 280, y + 232}, fontCard, soft, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-				controls(job, r.Right-28, y+192)
-				bar := rect{r.Left + 28, y + 256, r.Right - 28, y + 268}
-				drawDownloadBar(hdc, bar, percent)
-				y += heroHeight + 18
-				continue
-			}
-			r := rect{int32(left), y, int32(right), y + rowHeight - 10}
-			y += rowHeight
-			if int(r.Bottom) <= top || int(r.Top) >= bottom {
-				continue
-			}
-			roundFill(hdc, r, cPanel, 22)
-			strokeRound(hdc, r, cLine, 1, 22)
-			thumb := rect{r.Left + 10, r.Top + 10, r.Left + 131, r.Bottom - 10}
-			roundFill(hdc, thumb, cPanel2, 14)
-			drawRoundedArtwork(hdc, thumb, cover, false, 14)
-			text(hdc, job.Name, rect{r.Left + 150, r.Top + 14, r.Right - 260, r.Top + 40}, fontCard, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			status := downloadLabel(job)
-			if detail := downloadDetail(job); detail != "" {
-				status += " · " + detail
-			}
-			color := cMuted
-			if job.Status == "error" {
-				color = cDanger
-			}
-			text(hdc, status, rect{r.Left + 150, r.Top + 40, r.Right - 260, r.Top + 62}, fontBody, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			if !downloadFinished(job) {
-				drawDownloadBar(hdc, rect{r.Left + 150, r.Bottom - 18, r.Right - 260, r.Bottom - 12}, percent)
-				controls(job, r.Right-14, r.Top+24)
-			} else if known {
-				button(rect{r.Right - 134, r.Top + 24, r.Right - 14, r.Top + 64}, "Ver juego", "job_open", job.Name, job.Status == "done")
-			}
-		}
-	})
 }

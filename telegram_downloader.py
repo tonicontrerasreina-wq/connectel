@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.184.0"
+APP_VERSION = "4.185.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -5405,6 +5405,7 @@ class TelegramBackend:
                         self.jobs[job_id] = {"id": job_id, "status": "paused", "current": 0,
                             "total": len(ids), "percent": 0, "name": "Descarga pausada",
                             "error": None, "folder": saved.get("folder"), "ids": ids,
+                            "game": self._game_for_file_locked(ids[0]),
                             "speed_mbps": 0, "created_at": time.time(), "pending_record": saved}
                         self.download_cancel_events[job_id] = threading.Event()
                 else:
@@ -6671,6 +6672,10 @@ class TelegramBackend:
             games.sort(key=lambda x: ((x.get("name") or "").casefold(), x.get("source") or ""))
             return {"games": games, "total": len(games), "generation": self.library_generation, "file_count": len(self.items)}
 
+    def _game_for_file_locked(self, message_id):
+        """Exact library name, so the interface can show the game and its cover."""
+        return self.item_by_id.get(message_id, {}).get("game") or "Sin agrupar"
+
     def _files_for_game_locked(self, game):
         groups = getattr(self, "_game_files", None)
         if groups is None:
@@ -6692,6 +6697,9 @@ class TelegramBackend:
             result = {key: dict(job) for key, job in self.jobs.items()}
         now = time.monotonic()
         for job in result.values():
+            # Internal recovery data: the interface polls this several times a second.
+            job.pop("pending_record", None)
+            job.pop("_pause_requested", None)
             last = job.pop("_last_progress_at", None)
             if job.get("status") == "downloading" and last is not None and now - last >= 3:
                 job["speed_mbps"] = 0
@@ -6824,6 +6832,7 @@ class TelegramBackend:
                 "id": job_id, "status": "queued", "current": 0, "total": len(ids),
                 "percent": 0, "name": "Conectando con Telegram…", "error": None,
                 "folder": folder, "ids": ids, "speed_mbps": 0,
+                "game": self._game_for_file_locked(ids[0]),
                 "created_at": time.time(),
             }
             self.download_cancel_events[job_id] = threading.Event()
@@ -6940,6 +6949,8 @@ class TelegramBackend:
                 with self.state_lock:
                     known_item = dict(self.item_by_id.get(message_id, {}))
                     filename = self._download_filename(known_item, message)
+                    # A selection can mix files from several games.
+                    self.jobs[job_id]["game"] = known_item.get("game") or "Sin agrupar"
                 game = game_folder_for_item(known_item)
                 game_dir = destination / game
                 new_game_dir = not game_dir.exists()
@@ -7138,6 +7149,7 @@ class TelegramBackend:
                 else:
                     with self.state_lock:
                         self.jobs[job_id].update({"status": "extracting", "name": f"Descomprimiendo {game_dir.name}",
+                                                  "game": available[0].get("game") if available else game_dir.name,
                                                   "speed_mbps": 0, "remaining_seconds": None})
                     folder = await asyncio.to_thread(_extract_downloaded_game, game_dir, paths,
                                                        self.download_cancel_events[job_id].is_set)

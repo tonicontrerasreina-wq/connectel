@@ -32,6 +32,8 @@ var englishUI = strings.NewReplacer(
 	"Abre EA app con tu cuenta y pulsa Sincronizar EA app. Deja que EA cargue su biblioteca.", "Open EA app, sign in, and select Sync EA app. Wait for your library to load.",
 	"Instala tus videojuegos desde Microsoft Store o Xbox en Windows. Vault detecta las instalaciones compatibles.", "Install games from Microsoft Store or Xbox on Windows. Connectel detects compatible installations.",
 	"Abre el launcher oficial para que Vault detecte Java y Bedrock. Para jugar Java desde Vault, configura tu cuenta y tus instancias en Prism Launcher.", "Open the official launcher to detect Java and Bedrock. To play Java, set up your account and instances in Prism Launcher.",
+	"Descargando", "Downloading", "Descomprimiendo", "Extracting", "Descarga pausada", "Download paused", "Descarga terminada", "Download finished", "Descarga completada", "Download completed", "Descarga cancelada", "Download cancelled", "Error al descargar", "Download failed", "Error en la descarga", "Download failed", "Preparando descarga…", "Preparing download…",
+	"Pausar", "Pause", "Reanudar", "Resume", "Ver juego", "View game", "Abrir carpeta", "Open folder", "Terminadas", "Finished", "Queda menos de un minuto", "Less than a minute left",
 )
 
 func translateUI(s string) string {

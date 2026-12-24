@@ -24,8 +24,6 @@ var (
 	downloadDismissed = make(map[string]bool)
 	downloadTerminalSince = make(map[string]time.Time)
 	downloadBar       downloadAnimation
-	speedMoveTo       = gdi32.NewProc("MoveToEx")
-	speedLineTo       = gdi32.NewProc("LineTo")
 )
 
 type downloadControl struct {
@@ -265,6 +263,11 @@ func downloadSpeedVariation(samples []float64) string {
 }
 
 func drawSpeedHistory(hdc uintptr, area rect, samples []float64) {
+	drawSpeedArea(hdc, area, samples, cAccent2)
+}
+
+// drawSpeedArea paints an antialiased line over a soft area.
+func drawSpeedArea(hdc uintptr, area rect, samples []float64, color uintptr) {
 	if len(samples) > 60 {
 		samples = samples[len(samples)-60:]
 	}
@@ -274,29 +277,42 @@ func drawSpeedHistory(hdc uintptr, area rect, samples []float64) {
 			peak = v
 		}
 	}
-	if peak <= 0 {
+	w, h := int(area.Right-area.Left), int(area.Bottom-area.Top)
+	if peak <= 0 || len(samples) < 2 || w < 2 || h < 6 {
 		return
 	}
-	pen, _, _ := pCreatePen.Call(psSolid, 1, cAccent2)
-	if pen == 0 {
-		return
-	}
-	old, _, _ := pSelectObject.Call(hdc, pen)
-	defer func() { pSelectObject.Call(hdc, old); pDeleteObject.Call(pen) }()
-	for i, v := range samples {
-		if v < 0 || v > peak {
+	height := func(v float64) float64 {
+		if v < 0 || v > peak || math.IsNaN(v) {
 			v = 0
 		}
-		x := area.Left + int32(i)*((area.Right-area.Left)-1)/int32(len(samples)-1)
-		y := area.Bottom - 1 - int32(v/peak*float64(area.Bottom-area.Top-1))
-		if i == 0 {
-			speedMoveTo.Call(hdc, uintptr(x), uintptr(y), 0)
-		} else {
-			speedLineTo.Call(hdc, uintptr(x), uintptr(y))
+		return 1.5 + (1-v/peak)*float64(h-4)
+	}
+	pixels := make([]byte, w*h*4)
+	for x := 0; x < w; x++ {
+		at := float64(x) * float64(len(samples)-1) / float64(w-1)
+		i := min(int(at), len(samples)-2)
+		from, to := height(samples[i]), height(samples[i+1])
+		line := from + (to-from)*(at-float64(i))
+		// Distance to the line, not only downwards: steep steps stay thin.
+		slope := (to - from) * float64(len(samples)-1) / float64(w-1)
+		norm := math.Sqrt(1 + slope*slope)
+		for y := 0; y < h; y++ {
+			alpha := math.Max(0, math.Min(1, 1.6-math.Abs(float64(y)-line)/norm))
+			if float64(y) > line {
+				alpha = math.Max(alpha, 0.3*(1-float64(y)/float64(h)))
+			}
+			p := (y*w + x) * 4
+			for c := 0; c < 3; c++ { // COLORREF is RGB; the bitmap is BGR.
+				pixels[p+c] = byte(float64((color>>(16-8*c))&255) * alpha)
+			}
+			pixels[p+3] = byte(255 * alpha)
 		}
 	}
+	if s := makeGlassSurface(w, h, pixels); s != nil {
+		glassBlend(hdc, area, s, 255)
+		s.close()
+	}
 }
-
 func drawDownloadBar(hdc uintptr, bounds rect, percent float64) {
 	roundFill(hdc, bounds, cLine, 7)
 	progress := bounds

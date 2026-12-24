@@ -74,6 +74,22 @@ class OneClickTests(unittest.TestCase):
             self.assertEqual(b.jobs[job]['status'], 'queued')
         asyncio.run(run())
 
+    def test_jobs_report_the_game_for_its_cover_without_internal_data(self):
+        b = self.make_backend()
+        async def fake_job(job, ids):
+            pass
+        async def run():
+            with patch.object(b, '_download_job', fake_job):
+                first = await b.start_download_game('My Game')
+                second = await b.start_download([43])
+                await asyncio.sleep(0)
+            snapshot = b.jobs_snapshot()
+            self.assertEqual(snapshot[first]['game'], 'My Game')
+            self.assertEqual(snapshot[second]['game'], 'Other Game')
+            self.assertNotIn('pending_record', snapshot[first])
+            self.assertIn('pending_record', b.jobs[first])
+        asyncio.run(run())
+
     def test_double_click_returns_same_job_and_no_two_writers(self):
         b = self.make_backend()
         called = []

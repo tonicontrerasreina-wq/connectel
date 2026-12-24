@@ -21,6 +21,7 @@ type notificationEntry struct {
 	Detail  string    `json:"detail"`
 	Source  string    `json:"source,omitempty"`
 	SourceID string   `json:"source_id,omitempty"`
+	Game    string    `json:"game,omitempty"`
 	Read    bool      `json:"read,omitempty"`
 	Created time.Time `json:"created"`
 }
@@ -164,11 +165,11 @@ func recordDownloadNotifications(jobs map[string]downloadJob) {
 		case "error":
 			title = "Error en la descarga"
 		}
-		detail := job.Name
+		detail := downloadTitle(job)
 		if job.Status == "error" && job.Error != "" {
 			detail += " · " + job.Error
 		}
-		notificationCenter.addLocked(notificationEntry{ID: "job:" + id, Title: title, Detail: detail, Created: time.Now()})
+		notificationCenter.addLocked(notificationEntry{ID: "job:" + id, Title: title, Detail: detail, Game: job.Game, Created: time.Now()})
 		changed = true
 	}
 	if changed {
@@ -227,9 +228,15 @@ func activeNotificationJobs() []downloadJob {
 	return jobs
 }
 
+func notificationEntryGame(entry notificationEntry) (gameFolder, bool) {
+	if entry.Game != "" {
+		return downloadGame(downloadJob{Game: entry.Game})
+	}
+	return notificationGame(entry.Source, entry.SourceID, strings.SplitN(entry.Detail, " · ", 2)[0])
+}
+
 func openNotificationEntry(entry notificationEntry) bool {
-	name := strings.SplitN(entry.Detail," · ",2)[0]
-	game, ok := notificationGame(entry.Source,entry.SourceID,name)
+	game, ok := notificationEntryGame(entry)
 	if !ok { return false }
 	notificationPanelOpen = false
 	openGameDetails(game)
@@ -288,11 +295,14 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 				status := "Descargando"
 				if job.Status == "paused" { status = "Descarga pausada" }
 				if job.Status == "extracting" { status = "Descomprimiendo" }
-				text(hdc,status,rect{card.Left+12,y+7,card.Right-90,y+27},fontBody,cText,dtLeft|dtVCenter|dtSingleLine)
+				game, _ := downloadGame(job)
+				left := card.Left+137
+				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Source,10)
+				text(hdc,status,rect{left,y+7,card.Right-90,y+27},fontBody,cText,dtLeft|dtVCenter|dtSingleLine)
 				text(hdc,fmt.Sprintf("%d%%",job.Percent),rect{card.Right-78,y+7,card.Right-12,y+27},fontSmall,cMuted,dtRight|dtVCenter|dtSingleLine)
-				text(hdc,job.Name,rect{card.Left+12,y+31,card.Right-75,y+52},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-				bar := rect{card.Left+12,y+63,card.Right-77,y+75}
-				drawDownloadBar(hdc,bar,float64(job.Percent))
+				text(hdc,downloadTitle(job),rect{left,y+29,card.Right-12,y+50},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+				bar := rect{left,y+62,card.Right-80,y+70}
+				drawDownloadBar(hdc,bar,downloadPercent(job))
 				pause := rect{card.Right-70,y+51,card.Right-40,y+80}
 				cancel := rect{card.Right-38,y+51,card.Right-8,y+80}
 				pauseLabel := "Ⅱ"; if job.Status == "paused" { pauseLabel = "▶" }
@@ -303,11 +313,9 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 			}
 			entry := entries[len(entries)-1-(index-len(jobs))]
 			left := card.Left+13
-			if entry.Source != "" {
-				if game,ok := notificationGame(entry.Source,entry.SourceID,entry.Detail); ok {
-					cover := gameCover(game)
-					if cover != "" && drawRoundedArtwork(hdc,rect{card.Left+9,y+10,card.Left+95,y+77},cover,false,8) { left = card.Left+104 }
-				}
+			if game, ok := notificationEntryGame(entry); ok {
+				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Source,10)
+				left = card.Left+137
 			}
 			text(hdc,entry.Title,rect{left,y+9,card.Right-12,y+31},fontBody,cText,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			text(hdc,entry.Detail,rect{left,y+34,card.Right-12,y+57},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -321,8 +329,13 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 		notificationPopupBounds = popup
 		roundFill(hdc,popup,cPanel,16)
 		strokeRound(hdc,popup,cAccent2,1,16)
-		text(hdc,entry.Title,rect{popup.Left+15,popup.Top+10,popup.Right-15,popup.Top+36},fontCard,cText,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		text(hdc,entry.Detail,rect{popup.Left+15,popup.Top+39,popup.Right-15,popup.Bottom-8},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		left := popup.Left+15
+		if game, ok := notificationEntryGame(entry); ok {
+			drawDownloadCover(hdc,rect{popup.Left+10,popup.Top+9,popup.Left+128,popup.Bottom-9},downloadCover(game,118,59,false),game.Source,10)
+			left = popup.Left+140
+		}
+		text(hdc,entry.Title,rect{left,popup.Top+10,popup.Right-15,popup.Top+36},fontCard,cText,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc,entry.Detail,rect{left,popup.Top+39,popup.Right-15,popup.Bottom-8},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	}
 }
 

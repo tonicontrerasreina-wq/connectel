@@ -45,6 +45,7 @@ const (
 	wmLButtonDbl   = 0x0203
 	wmAppRefresh   = 0x8001
 	wmAppNotifications = 0x8002
+	wmAppJobs          = 0x8003
 
 	wsOverlappedWindow = 0x00CF0000
 	wsVScroll          = 0x00200000
@@ -367,6 +368,7 @@ type downloadJob struct {
 	TransferBackend string    `json:"transfer_backend"`
 	Stalled         bool      `json:"stalled"`
 	Name            string    `json:"name"`
+	Game            string    `json:"game"`
 	Error           string    `json:"error"`
 	Folder          string    `json:"folder"`
 	CreatedAt       float64   `json:"created_at"`
@@ -1222,6 +1224,11 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		layoutControls(hwnd)
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
+	case wmAppJobs:
+		if downloadsNeedRepaint() {
+			pInvalidateRect.Call(hwnd, 0, 0)
+		}
+		return 0
 	case wmAppNotifications:
 		pSetTimer.Call(hwnd, notificationToastTimer, 3000, 0)
 		pInvalidateRect.Call(hwnd, 0, 0)
@@ -1705,7 +1712,7 @@ func pollDownloadJobs() {
 			recordDownloadNotifications(jobs.Jobs)
 		}
 		if changed && mainHWND != 0 {
-			pInvalidateRect.Call(mainHWND, 0, 0)
+			pPostMessageW.Call(mainHWND, wmAppJobs, 0, 0)
 		}
 	}
 }
@@ -2664,7 +2671,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	}
 
 	if currentGame == "" && currentFilter == "downloads" {
-		text(hdc, "Descargas", rect{234, 20, int32(w - 260), 62}, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
+		text(hdc, "Descargas", rect{236, 17, int32(w - 260), 50}, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
 		drawVaultHeaderActions(hdc, w)
 		drawDownloadsPage(hdc, w, h)
 		return
