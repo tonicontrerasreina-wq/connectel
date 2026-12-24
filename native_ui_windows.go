@@ -454,16 +454,16 @@ var (
 func rgb(r, g, b byte) uintptr { return uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16 }
 
 var (
-	cBG      = rgb(10, 7, 7)
-	cSearch  = rgb(27, 19, 18)
-	cSidebar = rgb(18, 12, 12)
-	cPanel   = rgb(28, 20, 20)
-	cPanel2  = rgb(39, 28, 27)
-	cLine    = rgb(77, 57, 53)
-	cText    = rgb(249, 246, 243)
-	cMuted   = rgb(188, 170, 164)
-	cAccent  = rgb(253, 149, 107)
-	cAccent2 = rgb(53, 208, 169)
+	cBG      = rgb(8, 10, 18)
+	cSearch  = rgb(27, 31, 48)
+	cSidebar = rgb(12, 14, 24)
+	cPanel   = rgb(17, 20, 31)
+	cPanel2  = rgb(31, 36, 55)
+	cLine    = rgb(52, 60, 88)
+	cText    = rgb(242, 245, 255)
+	cMuted   = rgb(163, 172, 200)
+	cAccent  = rgb(120, 134, 255)
+	cAccent2 = rgb(175, 200, 255)
 	cWarn    = rgb(255, 195, 112)
 	cDanger  = rgb(255, 129, 145)
 )
@@ -914,7 +914,7 @@ func runNativeWindow() error {
 	}
 
 	face := utf16("Segoe UI Variable Text")
-	fontTitle, _, _ = pCreateFontW.Call(^uintptr(23-1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	createDisplayFonts()
 	fontCard, _, _ = pCreateFontW.Call(^uintptr(17-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontCardHi, _, _ = pCreateFontW.Call(^uintptr(34-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontBody, _, _ = pCreateFontW.Call(^uintptr(15-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
@@ -978,8 +978,9 @@ func runNativeWindow() error {
 		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	close(uiStop)
+	disposeShelf()
 	disposeGlass()
-	for _, h := range []uintptr{fontTitle, fontCard, fontCardHi, fontBody, fontSmall, fontSmallHi, editBrush, searchBrush} {
+	for _, h := range []uintptr{fontTitle, fontHero, fontBig, fontSpine, fontCard, fontCardHi, fontBody, fontSmall, fontSmallHi, editBrush, searchBrush} {
 		if h != 0 {
 			pDeleteObject.Call(h)
 		}
@@ -1400,7 +1401,7 @@ func layoutControls(hwnd uintptr) {
 		} else {
 			pShowWindowCtl.Call(epicCodeHWND, swHide)
 		}
-	} else if telegramView == "" && detailGame == nil && themeTransition == nil && ns.Filter != "offers" {
+	} else if telegramView == "" && detailGame == nil && themeTransition == nil && ns.Filter != "offers" && ns.Filter != "downloads" {
 		pShowWindowCtl.Call(epicCodeHWND, swHide)
 		pShowWindowCtl.Call(searchHWND, swShow)
 		pSetWindowPos.Call(searchHWND, 0, 271, 84, uintptr(max(260, min(420, w-610))-84), 21, swpNoZOrder|swpShow)
@@ -1917,6 +1918,9 @@ func handleClick(x, y int, dbl bool) {
 	}
 	for _, h := range actionHits {
 		if inRect(x, y, h.R) {
+			if handleShelfAction(h, dbl) {
+				return
+			}
 			if h.Key == "search_clear" {
 				scrollAnimating = false
 				ns.Lock()
@@ -2444,6 +2448,12 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	saved, _, _ := pSaveDC.Call(mem)
 	pIntersectClipRect.Call(mem, uintptr(dirty.Left), uintptr(dirty.Top), uintptr(dirty.Right), uintptr(dirty.Bottom))
 	defer pRestoreDC.Call(mem, saved)
+	if detailGame != nil {
+		ambient.target = gameCover(*detailGame)
+	} else if settingsVisible || telegramView != "" {
+		ambient.target = ""
+	}
+	refreshAmbient()
 	drawGlassBackground(mem, w, h)
 	ns.RLock()
 	st := ns.Status
@@ -2582,7 +2592,8 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			}
 			r := rect{14, int32(y), 196, int32(y + 42)}
 			if currentFilter == c.key {
-				roundFill(hdc, r, cPanel2, 14)
+				roundFill(hdc, r, cPanel2, 20)
+				roundFill(hdc, rect{14, int32(y + 11), 18, int32(y + 31)}, cAction, 4)
 			}
 			labelColor := cMuted
 			if currentFilter != c.key && glassHoverLevel(r) > 0 {
@@ -2611,6 +2622,22 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			sidebarHits = append(sidebarHits, hitRect{R: r, Key: c.key})
 			y += 48
 		}
+		r := rect{14, int32(max(y+8, h-62)), 196, int32(max(y+8, h-62) + 42)}
+		color := cMuted
+		if currentFilter == "downloads" {
+			roundFill(hdc, r, cPanel2, 20)
+			color = cText
+		} else if glassHoverLevel(r) > 0 {
+			drawGlassPanel(hdc, r, 16, 0)
+		}
+		text(hdc, "↓", rect{27, r.Top, 49, r.Bottom}, fontCard, color, dtCenter|dtVCenter|dtSingleLine)
+		text(hdc, "Descargas", rect{54, r.Top, 160, r.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine)
+		if active := len(activeNotificationJobs()); active > 0 {
+			badge := rect{160, r.Top + 10, 184, r.Top + 32}
+			roundFill(hdc, badge, cSignal, 12)
+			text(hdc, strconv.Itoa(active), badge, fontSmall, rgb(34, 4, 15), dtCenter|dtVCenter|dtSingleLine)
+		}
+		sidebarHits = append(sidebarHits, hitRect{R: r, Key: "downloads"})
 	} else {
 		cats := []struct{ key, label string }{
 			{"all", "Todos"}, {"video", "Vídeos"}, {"image", "Imágenes"}, {"audio", "Audio"}, {"document", "Documentos"}, {"archive", "Comprimidos"}, {"app", "Aplicaciones"}, {"other", "Otros"},
@@ -2636,6 +2663,13 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		}
 	}
 
+	if currentGame == "" && currentFilter == "downloads" {
+		text(hdc, "Descargas", rect{234, 20, int32(w - 260), 62}, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
+		drawVaultHeaderActions(hdc, w)
+		drawDownloadsPage(hdc, w, h)
+		return
+	}
+
 	// Top bar / breadcrumb.
 	titleX := 236
 	if currentGame != "" {
@@ -2654,9 +2688,9 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		tab := rect{int32(titleX), 17, int32(min(w-260, titleX+286)), 50}
 		label := providerLabel(currentFilter)
 		if currentFilter == "all" {
-			label = name + "  ·  Biblioteca"
+			label = "Biblioteca"
 		}
-		text(hdc, label, rect{tab.Left, tab.Top, tab.Right - 10, tab.Bottom}, fontCard, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc, label, rect{tab.Left, tab.Top, tab.Right - 10, tab.Bottom}, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	}
 	gameCount := 0
 	if currentGame == "" {
@@ -2712,6 +2746,9 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	}
 
 	xRight := drawVaultHeaderActions(hdc, w)
+	if currentGame == "" {
+		drawViewSwitch(hdc, w-24-96-16)
+	}
 	if currentGame != "" && len(itemsCopy) > 0 && selectedCount == 0 {
 		rGame := rect{int32(xRight - 170), 22, int32(xRight), 60}
 		drawButton(hdc, rGame, "Descargar juego", true)
@@ -2760,7 +2797,11 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		if currentGame == "" {
 			view := prepareLibraryView(foldersCopy, query, currentFilter, true)
 			rows := (len(view) + cols - 1) / cols
-			contentH := rows*(cardH+gap) + 12
+			shelfH := 0
+			if showsShelf(currentFilter, query, len(view)) {
+				shelfH = shelfBlock
+			}
+			contentH := rows*(cardH+gap) + 12 + shelfH
 			if showProgress && rows > 0 && contentH > int(notice.Top)-top {
 				contentH += int(notice.Bottom-notice.Top) + 16
 			}
@@ -2773,14 +2814,23 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			ns.MaxScroll = maxScroll
 			ns.Unlock()
 			setScrollRange(mainHWND, maxScroll, max(1, footer-top), scroll)
-			firstRow := max(0, scroll/(cardH+gap)-1)
-			lastRow := min(rows, (scroll+(h-top))/(cardH+gap)+2)
+			if shelfH == 0 {
+				ambient.target = ""
+			} else if scroll < shelfH+12 {
+				heading := "Todos los juegos"
+				if currentFilter != "all" {
+					heading = "Todo en " + providerLabel(currentFilter)
+				}
+				drawShelf(hdc, view, startX, top+12-scroll, availW, top, footer, heading)
+			}
+			firstRow := max(0, (scroll-shelfH)/(cardH+gap)-1)
+			lastRow := min(rows, max(0, scroll-shelfH+h-top)/(cardH+gap)+2)
 			for i := firstRow * cols; i < min(len(view), lastRow*cols); i++ {
 				entry := view[i]
 				g := entry.game
 				row, col := i/cols, i%cols
 				x := startX + col*(cardW+gap)
-				yCard := top + 12 + row*(cardH+gap) - scroll
+				yCard := top + 12 + shelfH + row*(cardH+gap) - scroll
 				if yCard+cardH <= top || yCard >= footer {
 					continue
 				}
@@ -3478,15 +3528,8 @@ func drawGameActionButton(hdc uintptr, r rect, label string) {
 			r.Bottom += dy
 		}
 	}
-	base := rgb(53, 208, 169)
-	foreground := rgb(8, 38, 31)
-	hoverBase := rgb(108, 235, 201)
-	if vaultPrefs.Light {
-		base = rgb(10, 119, 94)
-		foreground = rgb(255, 255, 255)
-		hoverBase = rgb(25, 155, 121)
-	}
-	base = glassMix(base, hoverBase, cachedHoverLevel(level)*0.28)
+	base, foreground := cAction, rgb(255, 255, 255)
+	base = glassMix(base, rgb(20, 28, 190), cachedHoverLevel(level)*0.28)
 	roundFill(hdc, r, base, 18)
 	if activeCardBounds != (rect{}) && level > 0 {
 		strokeRound(hdc, r, glassMix(base, cText, cachedHoverLevel(level)*0.75), 1, 18)

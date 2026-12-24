@@ -76,11 +76,10 @@ func drawProviderIcon(hdc uintptr, r rect, source string) {
 									py := bounds.Min.Y + (y*samples+sy)*bounds.Dy()/(h*samples)
 									cr, cg, cb, ca := img.At(px, py).RGBA()
 									if vaultPrefs.Light && ca > 0 {
-										// Preserve the supplied gradient while giving it enough
-										// contrast against the warm light background.
-										cr = cr * 68 / 100
-										cg = cg * 60 / 100
-										cb = cb * 72 / 100
+										// The white parts of the mark turn dark on light themes.
+										if cr > ca*8/10 {
+											cr, cg, cb = ca*18/255, ca*22/255, ca*38/255
+										}
 									}
 									rr += uint64(cr)
 									gg += uint64(cg)

@@ -257,7 +257,7 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 	unread := 0
 	for _, entry := range entries { if !entry.Read { unread++ } }
 	if unread > 0 || len(jobs) > 0 {
-		roundFill(hdc, rect{bell.Right - 15, bell.Top + 3, bell.Right - 5, bell.Top + 13}, cAccent2, 5)
+		roundFill(hdc, rect{bell.Right - 15, bell.Top + 3, bell.Right - 5, bell.Top + 13}, cSignal, 5)
 	}
 	if notificationPanelOpen {
 		panel := notificationPanelRect(w, h)

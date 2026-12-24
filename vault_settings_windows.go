@@ -33,6 +33,7 @@ type vaultPreferences struct {
 	GameLaunchModes         map[string]localLaunchChoice `json:"game_launch_modes,omitempty"`
 	DisablePlaytimeTracking bool                         `json:"disable_playtime_tracking,omitempty"`
 	PlaytimeAutostart       bool                         `json:"playtime_autostart,omitempty"`
+	GridView                bool                         `json:"grid_view,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -74,12 +75,18 @@ var darkVaultColors = [...]uintptr{cBG, cSearch, cSidebar, cPanel, cPanel2, cLin
 func applyVaultTheme(hwnd uintptr) {
 	colors := darkVaultColors
 	if vaultPrefs.Light {
-		colors = [...]uintptr{rgb(250, 246, 242), rgb(245, 235, 228), rgb(248, 241, 235), rgb(255, 251, 247), rgb(239, 226, 216), rgb(205, 183, 170), rgb(43, 34, 32), rgb(104, 84, 78), rgb(180, 85, 49), rgb(10, 119, 94), rgb(116, 70, 12), rgb(152, 33, 58)}
+		colors = [...]uintptr{rgb(243, 245, 252), rgb(230, 234, 247), rgb(235, 238, 249), rgb(255, 255, 255), rgb(223, 228, 245), rgb(194, 202, 227), rgb(18, 22, 38), rgb(80, 88, 116), rgb(62, 76, 230), rgb(52, 66, 214), rgb(116, 70, 12), rgb(152, 33, 58)}
 	}
 	cBG, cSearch, cSidebar, cPanel, cPanel2, cLine, cText, cMuted, cAccent, cAccent2, cWarn, cDanger = colors[0], colors[1], colors[2], colors[3], colors[4], colors[5], colors[6], colors[7], colors[8], colors[9], colors[10], colors[11]
 	for key, card := range staticGameCards {
 		card.surface.close()
 		delete(staticGameCards, key)
+	}
+	disposeShelf()
+	clearRoundedArtwork()
+	for key, surface := range platformIconSurfaces {
+		surface.close()
+		delete(platformIconSurfaces, key)
 	}
 	for key, surface := range glassSurfaces {
 		surface.close()

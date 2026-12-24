@@ -15,6 +15,8 @@ var englishUI = strings.NewReplacer(
 	"Selecciona una plataforma para conectarla o consultar sus pasos.", "Choose a platform to connect it or see setup instructions.",
 	"Configura Connectel", "Set up Connectel",
 	"Elige tus plataformas. Selecciona un nombre para ver cómo conectarla.", "Choose your platforms. Select one to see how to connect it.",
+	"Estantería", "Shelf", "Cuadrícula", "Grid", "Todos los juegos", "All games", "Todo en ", "All in ", "Descargas de Telegram", "Telegram downloads", "Descargas", "Downloads", "No hay descargas ahora mismo", "No downloads right now",
+	"Elige un juego de Telegram y pulsa Descargar. Aquí verás cómo avanza.", "Choose a Telegram game and select Download. Its progress will appear here.",
 	"Ordenar juegos:", "Sort games:", "Idioma:", "Language:",
 	"Instalados primero", "Installed first", "No instalados primero", "Not installed first", "Tiempo de juego", "Play time", "Predeterminado", "Default", "Plataforma", "Platform", "Nombre", "Name",
 	"Cómo conectar ", "How to connect ", "Conectar ", "Connect ", "Reconectar ", "Reconnect ", "Activar ", "Enable ", "Actualizar biblioteca", "Refresh library", "Carpeta de descargas", "Downloads folder", "Diagnóstico", "Diagnostics", "Detectar ", "Detect ", "Sincronizar ", "Sync ",

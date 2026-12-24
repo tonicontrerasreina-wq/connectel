@@ -420,7 +420,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-78), scroll)
 	drawScrollableLayer(hdc, rect{0, 78, int32(w), int32(bottom)}, func() {
 		y := 92 - scroll
-		text(hdc, gameDisplayName(g), rect{int32(left), int32(y), int32(right), int32(y + 48)}, fontTitle, cText, dtSingleLine|dtVCenter|dtEndEllipsis)
+		text(hdc, gameDisplayName(g), rect{int32(left), int32(y), int32(right), int32(y + 48)}, fontHero, cText, dtSingleLine|dtVCenter|dtEndEllipsis)
 		tags := strings.Join(m.Genres, "   ·   ")
 		if tags == "" {
 			tags = "VIDEOJUEGO  ·  " + strings.ToUpper(providerLabel(g.Source))
@@ -601,7 +601,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		}
 		if len(recommendations) > 0 {
 			ry := max(dy+32, y+sideHeight+20)
-			text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(ry), int32(right), int32(ry + 36)}, fontCard, cText, dtSingleLine|dtVCenter)
+			text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(ry), int32(right), int32(ry + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
 			for i, candidate := range recommendations {
 				row := i / recColumns
 				rowCount := min(recColumns, len(recommendations)-row*recColumns)

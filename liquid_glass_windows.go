@@ -178,33 +178,33 @@ func glassTile(style int) *glassSurface {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			fx, fy := float64(x)/float64(w-1), float64(y)/float64(h-1)
-			// Warm translucent graphite, with a broad reflection and a fine lip.
+			// Cool translucent graphite, with a broad reflection and a fine lip.
 			sheen := math.Exp(-fy*7) * (10 + 10*math.Pow(1-fx, 2))
 			shade := 15 + sheen + 3*fy
 			alpha := 210.0
-			r, g, b := shade+5, shade+1, shade
+			r, g, b := shade, shade+3, shade+15
 			switch style {
 			case 1:
-				r += 14
-				g += 9
-				b += 7
+				r += 12
+				g += 14
+				b += 24
 				alpha = 220
 			case 2:
-				r += 25
-				g += 16
-				b += 12
+				r += 18
+				g += 22
+				b += 40
 				alpha = 232
 			case 3:
-				r, g, b = 245+sheen/3, 234+sheen/3, 225+sheen/3
+				r, g, b = 228+sheen/3, 234+sheen/3, 250+sheen/3
 				alpha = 238
 			case 4:
-				r, g, b, alpha = 53, 208, 169, 22*math.Exp(-fy*4)*math.Pow(1-fx, 0.6)
+				r, g, b, alpha = 110, 126, 255, 34*math.Exp(-fy*4)*math.Pow(1-fx, 0.6)
 			case 5:
-				r, g, b, alpha = 253, 149, 107, 30*math.Exp(-((fx-0.5)*(fx-0.5)+(fy-0.5)*(fy-0.5))*18)
+				r, g, b, alpha = 150, 170, 255, 30*math.Exp(-((fx-0.5)*(fx-0.5)+(fy-0.5)*(fy-0.5))*18)
 			}
 			if vaultPrefs.Light && style < 4 {
 				light := 245.0 - float64(style)*10 + sheen*0.35
-				r, g, b, alpha = light+7, light-2, light-8, 242
+				r, g, b, alpha = light-6, light-2, light+7, 242
 			}
 			i := (y*w + x) * 4
 			pixels[i] = byte(math.Min(255, b) * alpha / 255)
@@ -272,9 +272,9 @@ func drawGlassPanel(hdc uintptr, r rect, radius int32, style int) {
 		}
 	}
 	pRestoreDC.Call(hdc, saved)
-	edge := rgb(81, 60, 55)
+	edge := rgb(52, 60, 88)
 	if style == 3 {
-		edge = rgb(246, 235, 225)
+		edge = rgb(228, 234, 250)
 	}
 	if vaultPrefs.Light {
 		edge = cLine
@@ -294,23 +294,6 @@ func drawGlassBackground(hdc uintptr, w, h int) {
 		return
 	}
 	if glassBackdrop == nil {
-		const bw, bh = 480, 320
-		pixels := make([]byte, bw*bh*4)
-		for y := 0; y < bh; y++ {
-			for x := 0; x < bw; x++ {
-				fx, fy := float64(x)/bw, float64(y)/bh
-				a := math.Exp(-((fx-0.7)*(fx-0.7)*15 + (fy-0.12)*(fy-0.12)*22))
-				b := math.Exp(-((fx-0.15)*(fx-0.15)*25 + (fy-0.85)*(fy-0.85)*18))
-				i := (y*bw + x) * 4
-				pixels[i] = byte(6 + 6*a + 4*b)
-				pixels[i+1] = byte(7 + 10*a + 7*b)
-				pixels[i+2] = byte(11 + 25*a + 17*b)
-				pixels[i+3] = 255
-			}
-		}
-		glassBackdrop = makeGlassSurface(bw, bh, pixels)
-	}
-	if glassBackdrop == nil {
 		fill(hdc, rect{0, 0, int32(w), int32(h)}, cBG)
 		return
 	}
@@ -327,7 +310,7 @@ func styleGlassWindow(hwnd uintptr) {
 	attributes := []struct {
 		id    uint32
 		value uint32
-	}{{20, 1}, {33, 2}, {34, uint32(rgb(49, 32, 29))}, {35, uint32(rgb(10, 7, 7))}, {36, uint32(rgb(249, 246, 243))}}
+	}{{20, 1}, {33, 2}, {34, uint32(rgb(36, 42, 66))}, {35, uint32(rgb(8, 10, 18))}, {36, uint32(rgb(242, 245, 255))}}
 	if vaultPrefs.Light {
 		attributes[0].value = 0
 		attributes[2].value = uint32(cLine)

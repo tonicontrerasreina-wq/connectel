@@ -302,6 +302,6 @@ func drawDownloadBar(hdc uintptr, bounds rect, percent float64) {
 	progress := bounds
 	progress.Right = progress.Left + int32(float64(bounds.Right-bounds.Left)*percent/100)
 	if progress.Right > progress.Left {
-		roundFill(hdc, progress, cAccent2, 7)
+		roundFill(hdc, progress, cSignal, 7)
 	}
 }
