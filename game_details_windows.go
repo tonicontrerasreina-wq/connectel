@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"net/url"
 	"os"
@@ -482,7 +481,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		}
 		state := "En tu biblioteca"
 		if g.Source == "telegram" {
-			state = fmt.Sprintf("%d archivos · %s", g.FileCount, humanSize(g.TotalSize))
+			state = fileCountLabel(g.FileCount) + " · " + humanSize(g.TotalSize)
 			if local := localFiles(g); local.play != "" {
 				state = "Detectado · " + filepath.Base(local.play)
 			} else if local.setup != "" {

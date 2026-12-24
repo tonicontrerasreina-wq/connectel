@@ -16,7 +16,6 @@ import (
 
 const (
 	shelfHeight    = 340
-	shelfSpine     = 56
 	shelfGap       = 8
 	shelfBlock     = shelfHeight + 96 // Shelf, ledge and the heading below it.
 	shelfAnimation = 200 * time.Millisecond
@@ -123,7 +122,7 @@ func shadeTile(kind string) *glassSurface {
 	}
 	const n = 256
 	w, h := 4, n
-	if kind == "left" || kind == "ledge" {
+	if kind == "left" || kind == "edge" || kind == "ledge" {
 		w, h = n, 4
 	}
 	pixels := make([]byte, w*h*4)
@@ -132,10 +131,14 @@ func shadeTile(kind string) *glassSurface {
 			t := float64(max(x*b2i(w == n), y*b2i(h == n))) / (n - 1)
 			r, g, b, a := 8.0, 10.0, 18.0, 0.0
 			switch kind {
-			case "spine":
-				a = 0.42 + 0.44*math.Pow(math.Abs(t-0.42)/0.58, 2)
 			case "open":
 				a = 0.93 * smoothstep((t-0.28)/0.56)
+			case "actions": // Keeps the logo inside large capsules visible.
+				a = 0.94 * smoothstep((t-0.5)/0.28)
+			case "edge":
+				a = 0.8 * (1 - smoothstep(t/0.62))
+			case "foot":
+				a = 0.75 * smoothstep((t-0.74)/0.24)
 			case "left":
 				a = 0.86 * (1 - smoothstep(t/0.75))
 			case "ledge":
@@ -239,11 +242,26 @@ func shelfGames(view []cachedCardActions) []cachedCardActions {
 	return ordered
 }
 
-// shelfLayout returns how many books fit and the width of the open one.
-func shelfLayout(available, games int) (count, open int) {
-	open = max(400, min(540, available*42/100))
-	count = max(1, min(games, (available-open)/(shelfSpine+shelfGap)+1))
-	return count, min(640, available-(count-1)*(shelfSpine+shelfGap))
+// shelfLayout fills the row exactly: the spines share what the open book leaves.
+func shelfLayout(available, games int) (count, open, spine int) {
+	open = max(420, min(600, available*30/100))
+	width := 104
+	if available < 1300 {
+		width = 84
+	}
+	count = max(1, min(games, (available-open)/(width+shelfGap)+1))
+	if count == 1 {
+		return 1, min(640, available), width
+	}
+	spine = min(150, (available-open)/(count-1)-shelfGap)
+	return count, min(680, available-(count-1)*(spine+shelfGap)), spine
+}
+
+func fileCountLabel(count int) string {
+	if count == 1 {
+		return "1 archivo"
+	}
+	return fmt.Sprintf("%d archivos", count)
 }
 
 func pickShelfGame(key string) {
@@ -263,6 +281,10 @@ func pickShelfGame(key string) {
 
 func shelfCoverSurface(key string, game groupedFolder, w int) (*glassSurface, uint64, string) {
 	target := groupedCardCover(game, w, shelfHeight)
+	// The large capsule replaces the small store header once it is ready.
+	if wide := gameShelfArt(game).Wide; wide != "" && getArtwork(wide) != nil {
+		target = wide
+	}
 	version := bitmapVersion(getArtwork(target))
 	entry, found := shelf.covers[key]
 	if found && entry.surface.width == w && entry.target == target && entry.version == version {
@@ -314,7 +336,7 @@ func textWidth(hdc uintptr, value string, font uintptr) int {
 }
 
 // spineText draws upwards with its end near the top of the spine.
-func spineText(hdc uintptr, title string, w, top, room int) {
+func spineText(hdc uintptr, title string, x, top, room int) {
 	runes := []rune(title)
 	label := title
 	for len(runes) > 1 && textWidth(hdc, label, fontSpine) > room {
@@ -325,7 +347,7 @@ func spineText(hdc uintptr, title string, w, top, room int) {
 	if len(u) <= 1 {
 		return
 	}
-	x, y := (w-22)/2, top+textWidth(hdc, label, fontSpine)
+	y := top + textWidth(hdc, label, fontSpine)
 	old, _, _ := pSelectObject.Call(hdc, fontSpine)
 	pSetBkMode.Call(hdc, transparent)
 	for _, layer := range []struct {
@@ -351,7 +373,7 @@ func shelfStatus(card cachedCardActions) string {
 		return "Instalado"
 	}
 	if card.telegram.Source == "telegram" && card.telegram.FileCount > 0 {
-		return fmt.Sprintf("%d archivos · %s", card.telegram.FileCount, humanSize(card.telegram.TotalSize))
+		return fileCountLabel(card.telegram.FileCount) + " · " + humanSize(card.telegram.TotalSize)
 	}
 	if g.Installing {
 		return installProgressLabel(g.gameFolder)
@@ -359,12 +381,78 @@ func shelfStatus(card cachedCardActions) string {
 	return "En tu biblioteca"
 }
 
+// spineArtwork prefers box art; without it, the sharpest landscape cover.
+func spineArtwork(game groupedFolder) *gameBitmap {
+	art := gameShelfArt(game)
+	if art.Portrait != "" {
+		if bmp := getArtwork(art.Portrait); bmp != nil {
+			return bmp
+		}
+	}
+	return getArtwork(groupedCardCover(game, 540, shelfHeight))
+}
+
+// fadeTop makes the first rows gradually transparent (premultiplied alpha).
+func fadeTop(pixels []byte, w, h, rows int) {
+	for y := 0; y < h; y++ {
+		alpha := 255
+		if y < rows {
+			alpha = int(255 * smoothstep(float64(y)/float64(rows)))
+		}
+		for i := y * w * 4; i < (y+1)*w*4; i += 4 {
+			for c := 0; c < 3; c++ {
+				pixels[i+c] = byte(int(pixels[i+c]) * alpha / 255)
+			}
+			pixels[i+3] = byte(alpha)
+		}
+	}
+}
+
+func drawSpineArtwork(hdc uintptr, w int, game groupedFolder, bmp *gameBitmap) {
+	all := rect{0, 0, int32(w), shelfHeight}
+	fill(hdc, all, cPanel2)
+	c := int32(w / 2)
+	switch {
+	case bmp == nil:
+		drawProviderIcon(hdc, rect{c - 20, 140, c + 20, 180}, game.Source)
+	case bmp.width <= bmp.height:
+		drawFocusedArtwork(hdc, all, bmp)
+	default:
+		// A landscape cover would show only a sliver. Blur it behind and set
+		// its most recognisable part, sharp, like the label of a book.
+		if bmp.frosted != nil {
+			drawFocusedArtwork(hdc, all, bmp.frosted)
+		}
+		h := w * 17 / 10
+		label := makeGlassSurface(w, h, nil)
+		if label == nil {
+			return
+		}
+		defer label.close()
+		drawFocusedArtwork(label.dc, rect{0, 0, int32(w), int32(h)}, bmp)
+		pGdiFlush.Call()
+		fadeTop(unsafe.Slice((*byte)(unsafe.Pointer(label.bits)), w*h*4), w, h, h/3)
+		glassBlend(hdc, rect{0, int32(shelfHeight - h), int32(w), shelfHeight}, label, 255)
+	}
+}
+
 func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, openWidth int) string {
 	key := catalogKey(card.game.gameFolder)
-	cover, version, target := shelfCoverSurface(key, card.game, openWidth)
 	w := int(r.Right - r.Left)
-	if cover == nil || w <= 0 {
-		return target
+	if w <= 0 {
+		return ""
+	}
+	var cover *glassSurface
+	var version uint64
+	target := ""
+	if level > 0 {
+		if cover, version, target = shelfCoverSurface(key, card.game, openWidth); cover == nil {
+			return target
+		}
+	}
+	var spine *gameBitmap
+	if level < 1 {
+		spine = spineArtwork(card.game)
 	}
 	title, status := gameDisplayName(card.game.gameFolder), ""
 	rows := max(1, card.game.ActionRows)
@@ -372,22 +460,31 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 		status = shelfStatus(card)
 	}
 	settled := level == 0 || level == 1
-	sign := fmt.Sprint(w, openWidth, version, level, title, status, rows, card.game.Source, len(card.game.Variants))
+	// Store capsules always include the game's own logo; no second title.
+	branded := target != "" && target == gameShelfArt(card.game).Wide
+	sign := fmt.Sprint(w, openWidth, version, bitmapVersion(spine), level, title, status, rows, card.game.Source, len(card.game.Variants))
 	entry, found := shelf.books[key]
 	if !found || entry.sign != sign {
 		s := makeGlassSurface(w, shelfHeight, nil)
 		if s == nil {
 			return target
 		}
-		pBitBlt.Call(s.dc, 0, 0, uintptr(w), shelfHeight, cover.dc, uintptr(max(0, (openWidth-w)/2)), 0, srccopy)
 		all := rect{0, 0, int32(w), shelfHeight}
-		glassBlend(s.dc, all, shadeTile("spine"), byte(255*(1-level)))
-		glassBlend(s.dc, all, shadeTile("open"), byte(255*level))
 		if level < 0.5 {
-			spineText(s.dc, title, w, 16, shelfHeight-80)
-			c := int32(w / 2)
-			drawProviderIcon(s.dc, rect{c - 13, shelfHeight - 42, c + 13, shelfHeight - 16}, card.game.Source)
-		} else if level == 1 {
+			drawSpineArtwork(s.dc, w, card.game, spine)
+			glassBlend(s.dc, all, shadeTile("edge"), 255)
+			glassBlend(s.dc, all, shadeTile("foot"), 255)
+			spineText(s.dc, title, 8, 16, shelfHeight-76)
+			drawProviderIcon(s.dc, rect{8, shelfHeight - 38, 34, shelfHeight - 12}, card.game.Source)
+		} else {
+			pBitBlt.Call(s.dc, 0, 0, uintptr(w), shelfHeight, cover.dc, uintptr(max(0, (openWidth-w)/2)), 0, srccopy)
+			shade := "open"
+			if branded {
+				shade = "actions"
+			}
+			glassBlend(s.dc, all, shadeTile(shade), byte(255*level))
+		}
+		if level == 1 {
 			white := rgb(255, 255, 255)
 			bottom := int32(shelfHeight - 22 - rows*38)
 			x := int32(20)
@@ -399,7 +496,9 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 				x += 27
 			}
 			text(s.dc, status, rect{x + 3, bottom - 28, int32(w - 16), bottom - 4}, fontBody, rgb(213, 220, 242), dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			text(s.dc, title, rect{20, bottom - 74, int32(w - 16), bottom - 30}, fontHero, white, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			if !branded {
+				text(s.dc, title, rect{20, bottom - 74, int32(w - 16), bottom - 30}, fontHero, white, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			}
 		}
 		maskRoundedSurface(s, shelfRadius)
 		if shelf.books == nil {
@@ -427,7 +526,7 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 
 func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTop, clipBottom int, heading string) {
 	games := shelfGames(view)
-	count, open := shelfLayout(available, len(games))
+	count, open, spine := shelfLayout(available, len(games))
 	games = games[:count]
 	selected, previous := -1, -1
 	for i, card := range games {
@@ -458,7 +557,7 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 		} else if i == previous {
 			level = 1 - t
 		}
-		w := shelfSpine + float64(open-shelfSpine)*level
+		w := float64(spine) + float64(open-spine)*level
 		r := rect{int32(math.Round(x)), int32(y), int32(math.Round(x + w)), int32(y + shelfHeight)}
 		x += w + shelfGap
 		target := drawShelfBook(hdc, r, card, level, open)

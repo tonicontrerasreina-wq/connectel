@@ -25,6 +25,7 @@ type gameMetadata struct {
 	Title       string    `json:"title"`
 	Description string    `json:"description"`
 	Cover       string    `json:"cover"`
+	Portrait    string    `json:"portrait,omitempty"`
 	Screenshots []string  `json:"screenshots"`
 	Trailer     string    `json:"trailer,omitempty"`
 	Genres      []string  `json:"genres"`

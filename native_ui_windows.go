@@ -3190,7 +3190,7 @@ func drawGameFolderCardScaled(hdc uintptr, r rect, g groupedFolder, scale int32)
 		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14*scale, r.Top + 72*scale, r.Right - 14*scale, r.Top + 98*scale}, smallFont, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		return
 	}
-	meta := fmt.Sprintf("%d archivos", telegramGame.FileCount)
+	meta := fileCountLabel(telegramGame.FileCount)
 	if telegramGame.TotalSize > 0 {
 		meta += "  ·  " + humanSize(telegramGame.TotalSize)
 	}

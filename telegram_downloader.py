@@ -3084,6 +3084,8 @@ def epic_game_metadata(item):
     cover = next((x["url"] for x in images if str(x.get("type", "")).lower()
                   in {"offerimagelandscape", "dieselstorefrontwide", "thumbnail"}),
                  images[0]["url"] if images else "")
+    portrait = next((x["url"] for wanted in ("dieselgameboxtall", "offerimagetall") for x in images
+                     if str(x.get("type", "")).lower() == wanted), "")
     # Key art and landscape/featured tiles are not gameplay screenshots. Keep
     # only explicitly tagged screenshots, and don't repeat the cover in the
     # gallery. The Go metadata layer can then fill genuine screenshots from
@@ -3104,7 +3106,7 @@ def epic_game_metadata(item):
     source_url = ("https://store.epicgames.com/es-ES/p/" + quote(slug, safe="/") if slug
                   else "https://store.epicgames.com/es-ES/browse?q=" + quote(title))
     return {"title": title, "description": str(item.get("description") or item.get("shortDescription") or ""),
-            "cover": cover, "screenshots": screenshots, "source": "Epic Games", "source_url": source_url,
+            "cover": cover, "portrait": portrait, "screenshots": screenshots, "source": "Epic Games", "source_url": source_url,
             "developer": str(item.get("developer") or "")}
 
 
