@@ -15,7 +15,7 @@ El cliente consulta al abrir y cada dos minutos. Descarga en segundo plano y esp
 
 1. Actualizar `appVersion` en `main.go` y la versión de Python integrada si corresponde.
 2. Ejecutar `go test ./...` y `python -m unittest discover -v` en Windows; compilar y abrir el ejecutable de prueba.
-3. Crear una etiqueta `vX.Y.Z` sobre el commit comprobado. GitHub Actions compila, genera el manifiesto firmado y el instalador, comprueba los assets y publica la Release. El secreto `CONNECTEL_UPDATE_SIGNING_KEY` debe contener la clave privada Ed25519 en base64, sin comillas ni saltos de línea.
+3. Subir el commit a `main`. Si `appVersion` es mayor que la última Release, GitHub Actions prueba, compila, firma el manifiesto, crea la etiqueta `vX.Y.Z` y publica la Release. También se puede publicar subiendo la etiqueta a mano. El secreto `CONNECTEL_UPDATE_SIGNING_KEY` debe contener la clave privada Ed25519 en base64, sin comillas ni saltos de línea.
 4. Verificar la Release publicada, descargar `ConnectelSetup.exe` y comprobar una instalación y actualización real desde una versión anterior. No reemplazar la versión original que funciona hasta completar esa comprobación.
 
 El workflow no publica si falta la clave, falla una prueba o el paquete no coincide con su SHA-256. El compilador de Inno Setup se descarga de la versión fijada y se verifica su hash.
