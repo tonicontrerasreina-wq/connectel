@@ -29,6 +29,11 @@ func specialFilter(filter string) bool {
 	return filter == filterFavorites || filter == filterHidden || strings.HasPrefix(filter, collectionPrefix)
 }
 
+// showsFavorites hides the entry of the sidebar until there is a favourite.
+func showsFavorites(filter string) bool {
+	return librarySourcesCache.counts[filterFavorites] > 0 || filter == filterFavorites
+}
+
 func groupKeys(g groupedFolder) []string {
 	var keys []string
 	for _, variant := range append([]gameFolder{g.gameFolder}, g.Variants...) {
@@ -140,7 +145,18 @@ func toggleFavorite(key string) {
 	if added {
 		message = "Añadido a favoritos"
 	}
-	saveLibraryLists(next, message)
+	if !saveLibraryLists(next, message) || len(next.Favorites) > 0 {
+		return
+	}
+	// The last one is gone, and its entry of the sidebar with it.
+	ns.Lock()
+	if ns.Filter == filterFavorites {
+		ns.Filter = "all"
+		if detailGame == nil {
+			ns.ScrollY = 0
+		}
+	}
+	ns.Unlock()
 }
 
 func toggleHidden(key string) {

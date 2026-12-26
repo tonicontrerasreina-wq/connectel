@@ -251,7 +251,10 @@ func navigate(action string) {
 
 // libraryTabs are the entries of the sidebar, in order.
 func libraryTabs() []string {
-	tabs := []string{"all", filterFavorites}
+	tabs := []string{"all"}
+	if showsFavorites("") {
+		tabs = append(tabs, filterFavorites)
+	}
 	for _, source := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"} {
 		if vaultSourceEnabled(source) {
 			tabs = append(tabs, source)

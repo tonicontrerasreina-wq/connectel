@@ -5,6 +5,7 @@ package main
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -88,5 +89,29 @@ func TestGridNavigation(t *testing.T) {
 		if got := gridStep(c[0], 8, 3, c[1], c[2]); got != c[3] {
 			t.Errorf("%v: %d", c, got)
 		}
+	}
+}
+
+func TestFavoritesEntryNeedsAFavorite(t *testing.T) {
+	games := []gameFolder{{Name: "PEAK", Source: "steam", SourceID: "2"}, {Name: "Portal", Source: "steam", SourceID: "3"}}
+	withLists(t, games)
+	key := gameGroupingKey(games[0])
+	for _, want := range []bool{false, true, false} {
+		visibleLibrarySources(games)
+		if got := slices.Contains(libraryTabs(), filterFavorites); got != want {
+			t.Fatalf("got %v want %v", got, want)
+		}
+		if want {
+			ns.Lock()
+			ns.Filter = filterFavorites
+			ns.Unlock()
+		}
+		toggleFavorite(key)
+	}
+	toggleFavorite(key) // Ends without favourites again.
+	ns.RLock()
+	defer ns.RUnlock()
+	if ns.Filter != "all" {
+		t.Fatal("the page of an entry that is gone must close:", ns.Filter)
 	}
 }

@@ -2674,7 +2674,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		providers := []struct{ key, label string }{{"all", "Todos"}, {filterFavorites, "Favoritos"}, {"telegram", "Telegram"}, {"steam", "Steam"}, {"epic", "Epic Games"}, {"ubisoft", "Ubisoft"}, {"ea", "EA app"}, {"microsoft", "Microsoft Store"}, {"minecraft", "Minecraft Launcher"}}
 		counts := librarySourcesCache.counts
 		for _, c := range providers {
-			if !vaultSourceEnabled(c.key) {
+			if !vaultSourceEnabled(c.key) || c.key == filterFavorites && !showsFavorites(currentFilter) {
 				continue
 			}
 			r := rect{14, int32(y), 196, int32(y + 42)}
