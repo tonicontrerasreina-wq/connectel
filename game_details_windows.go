@@ -272,7 +272,15 @@ func handleDetailClick(x, y int, dbl bool) {
 				ns.Unlock()
 				setWindowText(searchHWND, "")
 				go loadGameFiles(g.Name, true)
+			case "own_forget":
+				forgetOwnGame(g)
+			case "cover":
+				toggleCover(g, hit.Text)
 			case "install", "play", "uninstall":
+				if g.Source == localSource {
+					playOwnGame(g)
+					return
+				}
 				if hit.Key == "install" && chooseInstallPlatform(g.Name, hit.R) {
 					return
 				}
@@ -350,8 +358,10 @@ func gameDetailActions(g gameFolder, trailer string, otherInstall bool, otherIns
 		if local.play != "" && local.folder != "" {
 			add("Desinstalar", "local_uninstall", false)
 		}
-	} else if g.Installed != nil && *g.Installed && !g.Installing && g.Source != "microsoft" && g.Source != "minecraft" {
+	} else if g.Installed != nil && *g.Installed && !g.Installing && canUninstall(g.Source) {
 		add("Desinstalar", "uninstall", false)
+	} else if g.Source == localSource {
+		add("Quitar de Connectel", "own_forget", false)
 	}
 	return actions
 }
@@ -749,6 +759,19 @@ func drawGameDetails(hdc uintptr, w, h int) {
 				text(hdc, label, picture, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
+		if bmp := getArtwork(target); bmp != nil && gameGroupingKey(g) != "" && (target != m.Cover || chosenCover(g) != "") {
+			label := "Usar como portada"
+			if chosenCover(g) == target {
+				label = "✓ Es la portada"
+			}
+			pill := rect{picture.Right - 14 - int32(textWidth(hdc, translateUI(label), fontSmall)+32), picture.Top + 14, picture.Right - 14, picture.Top + 46}
+			visible := visibleCardRect(pill, top, bottom)
+			if visible.Bottom-visible.Top == pill.Bottom-pill.Top {
+				roundFill(hdc, pill, glassMix(rgb(20, 24, 38), cAction, cachedHoverLevel(glassHoverLevel(pill))), 32)
+				text(hdc, label, pill, fontSmall, rgb(255, 255, 255), dtCenter|dtVCenter|dtSingleLine)
+				hit(pill, "cover", target, 0)
+			}
+		}
 		if count := len(pictures); count > 1 {
 			cy := (picture.Top + picture.Bottom) / 2
 			previous := rect{picture.Left + 14, cy - 27, picture.Left + 68, cy + 27}
@@ -807,6 +830,9 @@ func drawGameDetails(hdc uintptr, w, h int) {
 }
 
 func gameCover(g gameFolder) string {
+	if chosen := chosenCover(g); chosen != "" {
+		return chosen
+	}
 	if restored := restoredCoverURL(g.Name); restored != "" {
 		return restored
 	}

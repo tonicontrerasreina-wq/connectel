@@ -288,7 +288,7 @@ func pickShelfGame(key string) {
 func shelfCoverSurface(key string, game groupedFolder, w int) (*glassSurface, uint64, string) {
 	target := groupedCardCover(game, w, shelfHeight)
 	// The large capsule replaces the small store header once it is ready.
-	if wide := gameShelfArt(game).Wide; wide != "" && getArtwork(wide) != nil {
+	if wide := gameShelfArt(game).Wide; wide != "" && chosenCover(game.gameFolder) == "" && getArtwork(wide) != nil {
 		target = wide
 	}
 	version := bitmapVersion(getArtwork(target))
@@ -387,6 +387,9 @@ func shelfStatus(card cachedCardActions) string {
 // spineArtwork prefers the panoramic artwork, which carries no logo under the
 // title. Without it, the box art or the sharpest landscape cover.
 func spineArtwork(game groupedFolder) (bmp *gameBitmap, clean bool) {
+	if chosen := chosenCover(game.gameFolder); chosen != "" {
+		return getArtwork(chosen), true
+	}
 	art := gameShelfArt(game)
 	if art.Hero != "" {
 		if bmp := spineHero(art.Hero); bmp != nil {

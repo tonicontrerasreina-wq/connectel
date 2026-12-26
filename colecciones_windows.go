@@ -86,6 +86,8 @@ func emptyFilterMessage(filter string) string {
 		return "Aún no tienes favoritos. Añádelos desde el botón ⋯ de cada juego."
 	case filter == filterHidden:
 		return "No hay juegos ocultos."
+	case filter == localSource:
+		return "Arrastra aquí la carpeta de un juego, su archivo .exe o un acceso directo."
 	case strings.HasPrefix(filter, collectionPrefix):
 		return "Esta colección está vacía. Añade juegos desde el botón ⋯ de cada uno."
 	}
@@ -220,7 +222,7 @@ func chooseGameCollections(key string, anchor rect) {
 	switch {
 	case chosen < 0:
 	case chosen == len(vaultPrefs.Collections):
-		askCollectionName("Nueva colección", "", func(name string) error { return createCollection(name, key) })
+		askName("Nueva colección", "", func(name string) error { return createCollection(name, key) })
 	default:
 		next, added := vaultPrefs, false
 		next.Collections = cloneCollections()
@@ -294,15 +296,18 @@ func chooseCollection(anchor rect) {
 	for _, c := range vaultPrefs.Collections {
 		add(c.Name, collectionPrefix+c.Name)
 	}
+	if len(vaultPrefs.OwnGames) > 0 || current == localSource {
+		add("Juegos de mi PC", localSource)
+	}
 	if len(vaultPrefs.Hidden) > 0 || current == filterHidden {
 		add("Juegos ocultos", filterHidden)
 	}
 	entries = append(entries, entry{"Nueva colección…", func() {
-		askCollectionName("Nueva colección", "", func(name string) error { return createCollection(name, "") })
-	}})
+		askName("Nueva colección", "", func(name string) error { return createCollection(name, "") })
+	}}, entry{"Añadir un juego de mi PC…", chooseOwnGame})
 	if name, ok := strings.CutPrefix(current, collectionPrefix); ok {
 		entries = append(entries, entry{"Cambiar el nombre…", func() {
-			askCollectionName("Cambiar el nombre", name, func(value string) error { return renameCollection(name, value) })
+			askName("Cambiar el nombre", name, func(value string) error { return renameCollection(name, value) })
 		}}, entry{"Eliminar esta colección", func() { deleteCollection(name) }})
 	}
 	labels := make([]string, len(entries))
@@ -355,7 +360,7 @@ var (
 	pSetFocus = user32.NewProc("SetFocus")
 )
 
-func askCollectionName(title, value string, accept func(string) error) {
+func askName(title, value string, accept func(string) error) {
 	namePrompt.title, namePrompt.accept = title, accept
 	setWindowText(promptHWND, value)
 	layoutControls(mainHWND)

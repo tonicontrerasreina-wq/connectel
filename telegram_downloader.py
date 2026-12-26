@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.190.0"
+APP_VERSION = "4.191.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -561,12 +561,123 @@ def _find_extractor_commands(archive: Path, destination: Path):
         if found:
             candidates.append([found, "x", "-o+", "-y", str(archive), str(destination) + os.sep])
 
-    # Modern Windows ships tar.exe (libarchive); depending on the OS build it can
-    # also read 7z/RAR in addition to zip/tar, so keep it as a final fallback.
-    tar_exe = shutil.which("tar.exe") or shutil.which("tar")
-    if tar_exe:
-        candidates.append([tar_exe, "-xf", str(archive), "-C", str(destination)])
     return candidates
+
+
+def _archive_volumes(archive: Path) -> list:
+    """Every volume of an archive in order, starting with the given one."""
+    name = archive.name
+    pattern = None
+    first = 1
+    match = re.match(r"(?is)^(.*(?:^|[ ._-])(?:part|parte|pt)[ ._-]*)(\d+)((?:[ ._-]|\.).*)$", name)
+    split = re.match(r"(?is)^(.*\.(?:7z|zip)\.)(\d{3})$", name)
+    if match and _archive_kind(archive) == "rar":
+        pattern = re.compile(re.escape(match[1]) + r"(\d+)" + re.escape(match[3]) + "$", re.I)
+    elif split:
+        pattern = re.compile(re.escape(split[1]) + r"(\d{3})$", re.I)
+    elif name.casefold().endswith(".rar"):
+        # Old style: game.rar, game.r00, game.r01…
+        pattern = re.compile(re.escape(name[:-4]) + r"\.r(\d{2})$", re.I)
+        first = 0
+    found = {}
+    if pattern:
+        for path in archive.parent.iterdir():
+            number = pattern.match(path.name)
+            if number and path.is_file():
+                found[int(number[1])] = path
+    for number in range(first, max(found, default=first - 1) + 1):
+        if number not in found:
+            raise RuntimeError(f"Falta la parte {number} de {archive.name}. Vuelve a descargar el juego.")
+    volumes = [found[number] for number in sorted(found)]
+    return ([archive] if first == 0 else []) + volumes or [archive]
+
+
+def _windows_archive_library():
+    """libarchive, included in Windows 10 and 11 for its own tar.exe."""
+    lib = ctypes.CDLL(str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "archiveint.dll"))
+    pointer = ctypes.c_void_p
+    for name, result, arguments in (
+        ("archive_read_new", pointer, ()),
+        ("archive_read_free", ctypes.c_int, (pointer,)),
+        ("archive_read_support_filter_all", ctypes.c_int, (pointer,)),
+        ("archive_read_support_format_all", ctypes.c_int, (pointer,)),
+        ("archive_error_string", ctypes.c_char_p, (pointer,)),
+        ("archive_read_next_header", ctypes.c_int, (pointer, ctypes.POINTER(pointer))),
+        ("archive_read_data", ctypes.c_ssize_t, (pointer, ctypes.c_void_p, ctypes.c_size_t)),
+        ("archive_entry_pathname_w", ctypes.c_wchar_p, (pointer,)),
+        ("archive_entry_filetype", ctypes.c_uint, (pointer,)),
+        ("archive_entry_size", ctypes.c_int64, (pointer,)),
+        ("archive_entry_size_is_set", ctypes.c_int, (pointer,)),
+        ("archive_entry_hardlink_w", ctypes.c_wchar_p, (pointer,)),
+    ):
+        function = getattr(lib, name)
+        function.restype, function.argtypes = result, arguments
+    return lib
+
+
+def _extract_with_windows(archive: Path, destination: Path, cancel_check=None):
+    """Extract RAR, 7z or split ZIP archives without any installed program.
+
+    tar.exe itself is not used: it reads a single volume and still reports
+    success, which would leave the game incomplete.
+    """
+    volumes = _archive_volumes(archive)
+    lib = _windows_archive_library()
+    handle = lib.archive_read_new()
+
+    def check(code):
+        if code < -20:  # ARCHIVE_WARN and better are usable.
+            detail = (lib.archive_error_string(handle) or b"").decode("utf-8", "replace")
+            if "encrypt" in detail.casefold() or "passphrase" in detail.casefold():
+                raise RuntimeError("El archivo está protegido con contraseña.")
+            raise RuntimeError(f"El archivo está dañado o incompleto ({detail or code}).")
+
+    try:
+        lib.archive_read_support_filter_all(handle)
+        lib.archive_read_support_format_all(handle)
+        if hasattr(lib, "archive_read_open_filenames_w"):
+            opener, text, names = lib.archive_read_open_filenames_w, ctypes.c_wchar_p, [str(v) for v in volumes]
+        else:  # Older Windows 10.
+            opener, text = lib.archive_read_open_filenames, ctypes.c_char_p
+            names = [str(v).encode("mbcs", "strict") for v in volumes]
+        opener.restype = ctypes.c_int
+        opener.argtypes = (ctypes.c_void_p, ctypes.POINTER(text), ctypes.c_size_t)
+        check(opener(handle, (text * (len(names) + 1))(*names, None), 1 << 20))
+        entry = ctypes.c_void_p()
+        block = ctypes.create_string_buffer(1 << 20)
+        while True:
+            code = lib.archive_read_next_header(handle, ctypes.byref(entry))
+            if code == 1:  # ARCHIVE_EOF
+                return
+            check(code)
+            name = lib.archive_entry_pathname_w(entry)
+            if not name:
+                raise RuntimeError("El archivo contiene un nombre que no se puede leer.")
+            target = _safe_member_target(destination, name)
+            kind = lib.archive_entry_filetype(entry)
+            if kind == 0o040000:
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            if kind != 0o100000 or lib.archive_entry_hardlink_w(entry):
+                raise RuntimeError(f"El comprimido contiene un enlace no permitido: {name}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            expected = lib.archive_entry_size(entry) if lib.archive_entry_size_is_set(entry) else None
+            written = 0
+            with open(target, "wb") as output:
+                while True:
+                    if cancel_check and cancel_check():
+                        raise asyncio.CancelledError()
+                    count = lib.archive_read_data(handle, block, len(block))
+                    if count < 0:
+                        check(min(count, -25))
+                    if count == 0:
+                        break
+                    output.write(memoryview(block)[:count])
+                    written += count
+            if expected is not None and written != expected:
+                raise RuntimeError(f"El archivo está dañado o incompleto ({name}).")
+    finally:
+        lib.archive_read_free(handle)
 
 
 def _extract_archive(archive: Path, destination: Path, cancel_check=None):
@@ -619,12 +730,14 @@ def _extract_archive(archive: Path, destination: Path, cancel_check=None):
         except Exception as exc:
             errors_seen.append(f"{Path(cmd[0]).name}: {exc}")
 
+    if os.name == "nt":
+        try:
+            _extract_with_windows(archive, destination, cancel_check)
+            return
+        except Exception as exc:
+            errors_seen.append(str(exc))
+
     detail = "; ".join(errors_seen[-2:])
-    if kind in {"rar", "7z"}:
-        raise RuntimeError(
-            f"No pude extraer {archive.name}. Instala 7-Zip o WinRAR y vuelve a pulsar Descargar."
-            + (f" ({detail})" if detail else "")
-        )
     raise RuntimeError(f"No pude extraer {archive.name}." + (f" ({detail})" if detail else ""))
 
 

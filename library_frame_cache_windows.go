@@ -139,7 +139,7 @@ func prepareLibraryView(folders []gameFolder, query, filter string, published bo
 			}
 			for _, p := range entry.installed {
 				count++
-				if p.Source != "microsoft" && p.Source != "minecraft" {
+				if canUninstall(p.Source) {
 					count++
 				}
 			}

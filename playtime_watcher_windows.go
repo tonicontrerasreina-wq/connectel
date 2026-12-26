@@ -46,6 +46,11 @@ func loadWatchedGames() []watchedGame {
 			ID: game.Source + ":" + game.SourceID, Name: game.Name, Directory: filepath.Clean(directory),
 		})
 	}
+	for _, own := range loadVaultPreferences(vaultPreferencesPath()).OwnGames {
+		if directory := filepath.Dir(own.Path); gameHistoryKey(own.Name) != "" && canWatchEpicFolder(directory) {
+			games = append(games, watchedGame{ID: localSource + ":" + own.Path, Name: own.Name, Directory: directory})
+		}
+	}
 	return games
 }
 

@@ -28,6 +28,7 @@ func visibleLibrarySources(source []gameFolder) []gameFolder {
 			c.filtered = append(c.filtered, g)
 		}
 	}
+	c.filtered = append(c.filtered, ownGameFolders()...)
 	if vaultPrefs.Enabled == nil {
 		c.enabled = nil
 	} else {
@@ -49,7 +50,7 @@ func visibleLibrarySources(source []gameFolder) []gameFolder {
 	for _, collection := range vaultPrefs.Collections {
 		count(all, collectionPrefix+collection.Name)
 	}
-	for _, provider := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"} {
+	for _, provider := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft", localSource} {
 		count(groupedFolders(c.filtered, "", provider), provider)
 	}
 	c.valid, c.lists = true, libraryListsRevision

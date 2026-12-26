@@ -38,6 +38,8 @@ type vaultPreferences struct {
 	Favorites               []string                     `json:"favorites,omitempty"`
 	Hidden                  []string                     `json:"hidden,omitempty"`
 	Collections             []gameCollection             `json:"collections,omitempty"`
+	OwnGames                []ownGame                    `json:"own_games,omitempty"`
+	Covers                  map[string]string            `json:"covers,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -156,7 +158,7 @@ func saveVaultPreferences(path string, p vaultPreferences) error {
 	return os.Rename(file.Name(), path)
 }
 func vaultSourceEnabled(source string) bool {
-	return source == "all" || source == "offers" || specialFilter(source) || vaultPrefs.Enabled == nil || vaultPrefs.Enabled[source]
+	return source == "all" || source == "offers" || source == localSource || specialFilter(source) || vaultPrefs.Enabled == nil || vaultPrefs.Enabled[source]
 }
 
 func handleVaultSettingsAction(key string) bool {

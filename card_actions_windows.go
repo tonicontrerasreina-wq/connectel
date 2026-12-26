@@ -41,7 +41,7 @@ func telegramCardActions(telegram gameFolder, local localGameFiles, installs, in
 			label += " " + providerLabel(game.Source)
 		}
 		play = append(play, gameCardAction{label: label, key: "provider", action: "play", game: game, primary: true})
-		if game.Source != "microsoft" && game.Source != "minecraft" {
+		if canUninstall(game.Source) {
 			remove = append(remove, gameCardAction{label: "Desinstalar " + providerLabel(game.Source), key: "provider", action: "uninstall", game: game, danger: true})
 		}
 	}
@@ -85,8 +85,11 @@ func providerCardActions(game gameFolder) (visible, menu []gameCardAction) {
 		return []gameCardAction{action("Instalar", "install")}, nil
 	}
 	visible = []gameCardAction{action("Jugar", "play")}
-	if game.Source != "microsoft" && game.Source != "minecraft" {
+	if canUninstall(game.Source) || game.Source == localSource {
 		remove := action("Desinstalar", "uninstall")
+		if game.Source == localSource {
+			remove.label = "Quitar de Connectel"
+		}
 		remove.danger = true
 		menu = append(menu, remove)
 	}

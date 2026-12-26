@@ -72,6 +72,18 @@ func insideFolder(folder, path string) bool {
 }
 
 func selectGameExecutable(g gameFolder) {
+	path := pickExecutable("Elegir el ejecutable de "+g.Name, localFiles(g).folder)
+	if path == "" {
+		return
+	}
+	if !playableSelection(path) {
+		setActionResult(errors.New("Elige el ejecutable del juego. Este archivo es un instalador, una herramienta o ya no está disponible."), "")
+		return
+	}
+	saveGameExecutable(g, path)
+}
+
+func pickExecutable(title, folder string) string {
 	file := make([]uint16, 32768)
 	filter := [...]uint16{'J', 'u', 'e', 'g', 'o', 's', ' ', '(', '*', '.', 'e', 'x', 'e', ')', 0, '*', '.', 'e', 'x', 'e', 0, 0}
 	// OPENFILENAMEW from commdlg.h.
@@ -91,9 +103,9 @@ func selectGameExecutable(g gameFolder) {
 		Data, Hook, Template, Reserved uintptr
 		Reserved2, FlagsEx             uint32
 	}{Owner: mainHWND, Filter: &filter[0], File: &file[0], MaxFile: uint32(len(file)),
-		Title: utf16("Elegir el ejecutable de " + g.Name), Flags: 0x1000 | 0x800 | 0x8 | 0x80000}
-	if dir := localFiles(g).folder; dir != "" {
-		dialog.InitialDir = utf16(dir)
+		Title: utf16(title), Flags: 0x1000 | 0x800 | 0x8 | 0x80000}
+	if folder != "" {
+		dialog.InitialDir = utf16(folder)
 	}
 	dialog.Size = uint32(unsafe.Sizeof(dialog))
 	dll := syscall.NewLazyDLL("comdlg32.dll")
@@ -102,13 +114,12 @@ func selectGameExecutable(g gameFolder) {
 		if code, _, _ := dll.NewProc("CommDlgExtendedError").Call(); code != 0 {
 			setActionResult(fmt.Errorf("No se pudo abrir el selector de ejecutables (código %d).", code), "")
 		}
-		return
+		return ""
 	}
-	path := syscall.UTF16ToString(file)
-	if !playableSelection(path) {
-		setActionResult(errors.New("Elige el ejecutable del juego. Este archivo es un instalador, una herramienta o ya no está disponible."), "")
-		return
-	}
+	return syscall.UTF16ToString(file)
+}
+
+func saveGameExecutable(g gameFolder, path string) {
 	key := catalogKey(g)
 	next := vaultPrefs
 	next.GameExecutables = make(map[string]string, len(vaultPrefs.GameExecutables)+1)

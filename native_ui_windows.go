@@ -1031,8 +1031,15 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		glassMouseMove(hwnd, -1000, -1000)
 		glassTracking = false
 		return 0
+	case wmDropFiles:
+		handleDrop(wparam)
+		return 0
+	case wmAppDrop:
+		finishDrop()
+		return 0
 	case wmCreate:
 		mainHWND = hwnd
+		acceptDrops(hwnd)
 		searchHWND = createEdit(hwnd, idSearch, false)
 		brandNameHWND = createEdit(hwnd, 108, false)
 		brandLogoHWND = createEdit(hwnd, 109, false)
@@ -1830,6 +1837,15 @@ func requestQR(userInitiated bool) {
 
 // runProviderHit starts, installs or uninstalls a game through its launcher.
 func runProviderHit(hit hitRect) {
+	if hit.Key == localSource {
+		game := gameFolder{Name: hit.Text, Source: localSource, SourceID: hit.SourceID}
+		if hit.Action == "uninstall" {
+			forgetOwnGame(game)
+		} else {
+			playOwnGame(game)
+		}
+		return
+	}
 	if hit.Key == "minecraft" && hit.Action == "java_play" {
 		if javaProfile.ID != "" || selectJavaProfile(hit.R) {
 			go startJavaProfile(javaProfile)
@@ -2688,7 +2704,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			// Collections open in a menu, so any number of them fits.
 			r := rect{14, int32(y), 196, int32(y + 42)}
 			label, color := "Colecciones", cMuted
-			if specialFilter(currentFilter) && currentFilter != filterFavorites {
+			if currentFilter == localSource || specialFilter(currentFilter) && currentFilter != filterFavorites {
 				label, color = libraryFilterLabel(currentFilter), cText
 				roundFill(hdc, r, cPanel2, 20)
 				roundFill(hdc, rect{14, int32(y + 11), 18, int32(y + 31)}, cAction, 4)
@@ -3145,6 +3161,8 @@ func providerLabel(source string) string {
 		return "Microsoft Store"
 	case "minecraft":
 		return "Minecraft Launcher"
+	case localSource:
+		return "Mi PC"
 	case "telegram":
 		return "Telegram"
 	default:
