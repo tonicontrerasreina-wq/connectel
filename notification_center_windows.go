@@ -197,6 +197,18 @@ func (center *notificationState) addLocked(entry notificationEntry) {
 	center.popupUntil = time.Now().Add(3 * time.Second)
 }
 
+// lastDownloadNotice returns the newest notice when it is about a download.
+func lastDownloadNotice() (title, detail string) {
+	notificationCenter.Lock()
+	defer notificationCenter.Unlock()
+	if n := len(notificationCenter.Entries); n > 0 {
+		if entry := notificationCenter.Entries[n-1]; !entry.Read && strings.HasPrefix(entry.ID, "job:") {
+			return entry.Title, entry.Detail
+		}
+	}
+	return "", ""
+}
+
 func wakeNotifications() {
 	if mainHWND != 0 {
 		pPostMessageW.Call(mainHWND, wmAppNotifications, 0, 0)
@@ -234,7 +246,7 @@ func activeNotificationJobs() []downloadJob {
 	for _, job := range ns.Jobs {
 		if !downloadFinished(job) { jobs = append(jobs, job) }
 	}
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].CreatedAt > jobs[j].CreatedAt })
+	sort.Slice(jobs, func(i, j int) bool { return downloadBefore(jobs[i], jobs[j]) })
 	return jobs
 }
 
@@ -315,6 +327,7 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 				job := jobs[index]
 				status := "Descargando"
 				if job.Status == "paused" { status = "Descarga pausada" }
+				if downloadWaiting(job) { status = "En cola" }
 				if job.Status == "extracting" { status = "Descomprimiendo" }
 				game, _ := downloadGame(job)
 				left := card.Left+137

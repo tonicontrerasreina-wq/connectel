@@ -654,7 +654,7 @@ func handleShelfAction(hit hitRect, dbl bool) bool {
 		ns.ScrollY = 0
 		ns.Unlock()
 		pInvalidateRect.Call(mainHWND, 0, 0)
-	case "job_pause", "job_resume", "job_cancel":
+	case "job_pause", "job_resume", "job_cancel", "job_first":
 		if dbl {
 			return true
 		}
@@ -662,6 +662,7 @@ func handleShelfAction(hit hitRect, dbl bool) bool {
 			"job_pause":  {"/api/pause-download", "Pausando descarga…"},
 			"job_resume": {"/api/resume-download", "Reanudando descarga…"},
 			"job_cancel": {"/api/cancel-download", "Cancelando descarga…"},
+			"job_first":  {"/api/prioritize-download", "Este juego se descarga ahora; el otro sigue después"},
 		}[hit.Key]
 		go actionPost(action[0], map[string]any{"job_id": hit.Text}, action[1])
 	case "job_open":
@@ -699,6 +700,10 @@ func downloadPercent(job downloadJob) float64 {
 
 func downloadLabel(job downloadJob) string {
 	switch job.Status {
+	case "queued":
+		if !job.Running {
+			return "En cola"
+		}
 	case "downloading":
 		return "Descargando"
 	case "extracting":

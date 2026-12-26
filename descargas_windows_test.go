@@ -132,7 +132,7 @@ func TestDownloadsPauseLeavesMainPanelToTheRunningGame(t *testing.T) {
 	if active != 2 || speed != 2 || jobs[0].ID != "r" || jobs[1].ID != "p" || jobs[2].ID != "d" {
 		t.Fatalf("wrong order: %+v", jobs)
 	}
-	if got := downloadSummary(active, 1, speed); got != "2 en curso · 1 terminada · 2.0 MB/s" {
+	if got := downloadSummary(active, 0, 1, speed); got != "2 en curso · 1 terminada · 2.0 MB/s" {
 		t.Fatal(got)
 	}
 }

@@ -188,7 +188,7 @@ func downloadRowStatus(job downloadJob) string {
 		return job.Name
 	}
 	status := downloadLabel(job)
-	if !downloadFinished(job) {
+	if !downloadFinished(job) && !(downloadWaiting(job) && downloadPercent(job) == 0) {
 		status += fmt.Sprintf(" · %d %%", int(downloadPercent(job)))
 	}
 	if detail := downloadDetail(job); detail != "" {
@@ -197,7 +197,34 @@ func downloadRowStatus(job downloadJob) string {
 	return status
 }
 
-// orderedDownloads returns the running jobs first and the newest on top.
+func downloadWaiting(job downloadJob) bool { return job.Status == "queued" && !job.Running }
+
+func downloadRank(job downloadJob) int {
+	switch {
+	case downloadFinished(job):
+		return 3
+	case job.Status == "paused":
+		return 2 // Leaves the main panel to the one that is moving.
+	case downloadWaiting(job):
+		return 1
+	}
+	return 0
+}
+
+// downloadBefore sorts by state, then by the order of the queue and by age.
+func downloadBefore(a, b downloadJob) bool {
+	if ra, rb := downloadRank(a), downloadRank(b); ra != rb {
+		return ra < rb
+	} else if ra == 1 && a.QueueOrder != b.QueueOrder {
+		return a.QueueOrder < b.QueueOrder
+	}
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt > b.CreatedAt
+	}
+	return a.ID < b.ID
+}
+
+// orderedDownloads returns the running job, the queue, the paused and the rest.
 func orderedDownloads() (jobs []downloadJob, active int, speed float64) {
 	ns.RLock()
 	jobs = make([]downloadJob, 0, len(ns.Jobs))
@@ -209,27 +236,17 @@ func orderedDownloads() (jobs []downloadJob, active int, speed float64) {
 		}
 	}
 	ns.RUnlock()
-	sort.Slice(jobs, func(i, j int) bool {
-		a, b := downloadFinished(jobs[i]), downloadFinished(jobs[j])
-		if a != b {
-			return b
-		}
-		// Paused games leave the main panel to the one that is moving.
-		if pa, pb := jobs[i].Status == "paused", jobs[j].Status == "paused"; pa != pb {
-			return pb
-		}
-		if jobs[i].CreatedAt != jobs[j].CreatedAt {
-			return jobs[i].CreatedAt > jobs[j].CreatedAt
-		}
-		return jobs[i].ID < jobs[j].ID
-	})
+	sort.Slice(jobs, func(i, j int) bool { return downloadBefore(jobs[i], jobs[j]) })
 	return jobs, active, speed
 }
 
-func downloadSummary(active, finished int, speed float64) string {
-	parts := make([]string, 0, 3)
+func downloadSummary(active, waiting, finished int, speed float64) string {
+	parts := make([]string, 0, 4)
 	if active > 0 {
 		parts = append(parts, fmt.Sprintf("%d en curso", active))
+	}
+	if waiting > 0 {
+		parts = append(parts, fmt.Sprintf("%d en cola", waiting))
 	}
 	if finished == 1 {
 		parts = append(parts, "1 terminada")
@@ -348,7 +365,13 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 		drawEmptyDownloads(hdc, left, right, h)
 		return
 	}
-	text(hdc, downloadSummary(active, len(jobs)-active, speed), rect{236, 53, int32(w - 260), 72}, fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	waiting := 0
+	for _, job := range jobs {
+		if downloadWaiting(job) {
+			waiting++
+		}
+	}
+	text(hdc, downloadSummary(active-waiting, waiting, len(jobs)-active, speed), rect{236, 53, int32(w - 260), 72}, fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 
 	hit := func(r rect, key, value string) {
 		actionHits = append(actionHits, hitRect{R: visibleCardRect(r, top, bottom), Key: key, Text: value})
@@ -360,6 +383,8 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 	controls := func(job downloadJob, x, y int32) {
 		if job.Status == "paused" {
 			button(rect{x, y, x + 110, y + 40}, "Reanudar", "job_resume", job.ID, true)
+		} else if downloadWaiting(job) {
+			button(rect{x, y, x + 110, y + 40}, "Descargar ya", "job_first", job.ID, false)
 		} else {
 			button(rect{x, y, x + 110, y + 40}, "Pausar", "job_pause", job.ID, true)
 		}

@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.188.0"
+APP_VERSION = "4.189.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -376,6 +376,65 @@ def default_download_folder(chat_name: str) -> Path:
         pass
     home = Path(os.environ.get("USERPROFILE") or Path.home())
     return home / "OneDrive" / "Documentos" / "Games"
+
+
+class LowDiskSpace(RuntimeError):
+    """The files fit, but extracting them may not: the user decides."""
+
+
+def _readable_size(size):
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024:
+            return f"{value:.0f} {unit}" if unit in ("B", "KB") else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def _existing_parent(folder: Path) -> Path:
+    folder = Path(folder)
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    return folder
+
+
+def download_space_needed(items, folder: Path):
+    """Bytes still to be written, and the extra room used while extracting."""
+    download = extraction = 0
+    for item in items:
+        size = int(item.get("size") or 0)
+        name = str(item.get("download_name") or item.get("name") or "")
+        target = Path(folder) / game_folder_for_item(item) / name
+        stored = 0
+        for path in (target, target.with_name(target.name + ".part")):
+            try:
+                # A .part file reserves its full size when the transfer starts.
+                stored = max(stored, path.stat().st_size)
+            except (OSError, ValueError):
+                pass
+        download += max(0, size - stored)
+        if _archive_kind(Path(name)):
+            extraction += size  # The archives are only deleted afterwards.
+    return download, extraction
+
+
+def check_download_space(items, folder: Path, reserved=0, force=False):
+    try:
+        place = _existing_parent(Path(folder))
+        free = shutil.disk_usage(place).free - reserved
+    except OSError:
+        return  # An unreadable drive reports its own error when writing.
+    download, extraction = download_space_needed(items, folder)
+    margin = 200 * 1024 * 1024
+    drive = place.drive or str(place)
+    if download and download + margin > free:
+        raise RuntimeError(
+            f"No hay espacio suficiente en {drive}: la descarga ocupa {_readable_size(download)} "
+            f"y quedan {_readable_size(free)} libres. Libera espacio o cambia la carpeta en Ajustes.")
+    if not force and extraction and download + extraction + margin > free:
+        raise LowDiskSpace(
+            f"Puede faltar espacio en {drive}. La descarga cabe, pero al descomprimir hacen falta unos "
+            f"{_readable_size(download + extraction)} en total y quedan {_readable_size(free)} libres.")
 
 
 def enabled_vault_sources():
@@ -6700,6 +6759,9 @@ class TelegramBackend:
             # Internal recovery data: the interface polls this several times a second.
             job.pop("pending_record", None)
             job.pop("_pause_requested", None)
+            job.pop("_requeue_requested", None)
+            job.pop("_cancel_requested", None)
+            job["running"] = bool(job.pop("_running", False))
             last = job.pop("_last_progress_at", None)
             if job.get("status") == "downloading" and last is not None and now - last >= 3:
                 job["speed_mbps"] = 0
@@ -6791,7 +6853,7 @@ class TelegramBackend:
                 f"Importados {len(imported)}; ya existían {len(already)}; pendientes {len(missing)}. "
                 "No se ejecutan instaladores ni se extraen archivos importados automáticamente."}
 
-    async def start_download_game(self, game):
+    async def start_download_game(self, game, force=False):
         """One click from a Telegram game card: resolve every known file on the server.
 
         The UI does not need to open the folder or load every file first. The
@@ -6802,9 +6864,73 @@ class TelegramBackend:
             ids = [int(item["id"]) for item in self._files_for_game_locked(game) if item.get("id") in self.item_by_id]
         if not ids:
             raise ValueError("No se han encontrado archivos para ese juego. Actualiza Telegram.")
-        return await self.start_download(ids)
+        return await self.start_download(ids, force=force)
 
-    async def start_download(self, ids, recovered=None):
+    # ---- Queue: one game at a time, in the order the user chooses ----------
+
+    def _queue_edge_locked(self, front):
+        orders = [job.get("queue_order", 0) for job in self.jobs.values()
+                  if job.get("status") in ("queued", "downloading", "extracting")]
+        if not orders:
+            return 0
+        return min(orders) - 1 if front else max(orders) + 1
+
+    def _pump_downloads(self):
+        """Start the next queued job when nothing else is being transferred."""
+        with self.state_lock:
+            if any(job.get("_running") for job in self.jobs.values()):
+                return
+            waiting = [(job.get("queue_order", 0), job_id) for job_id, job in self.jobs.items()
+                       if job.get("status") == "queued"]
+            if not waiting:
+                return
+            job_id = min(waiting)[1]
+            self.jobs[job_id]["_running"] = True
+            if self.jobs[job_id].get("name") == "En cola":
+                self.jobs[job_id]["name"] = "Conectando con Telegram…"
+            ids = list(self.jobs[job_id].get("ids") or [])
+        asyncio.create_task(self._run_queued_download(job_id, ids))
+
+    async def _run_queued_download(self, job_id, ids):
+        try:
+            await self._download_job(job_id, ids)
+        finally:
+            with self.state_lock:
+                if job_id in self.jobs:
+                    self.jobs[job_id]["_running"] = False
+            self._pump_downloads()
+
+    async def prioritize_download(self, job_id):
+        """Put a waiting job first; the one in progress keeps its data and waits."""
+        with self.state_lock:
+            job = self.jobs.get(job_id)
+            if not job or job.get("status") != "queued" or job.get("_running"):
+                raise ValueError("La descarga ya no está en la cola.")
+            job["queue_order"] = self._queue_edge_locked(True)
+            record = job.get("pending_record")
+            if record in self.pending_downloads:
+                self.pending_downloads.remove(record)
+                self.pending_downloads.insert(0, record)
+                self._save_pending_downloads()
+            for other_id, other in self.jobs.items():
+                # Extracting is short and cannot be continued halfway.
+                if other.get("_running") and other.get("status") in ("queued", "downloading"):
+                    other["_requeue_requested"] = True
+                    self.download_cancel_events[other_id].set()
+        self._pump_downloads()
+
+    def _reserved_space_locked(self, folder):
+        """Room that the unfinished downloads of the same drive still need."""
+        drive = Path(folder).drive.casefold()
+        total = 0
+        for job in self.jobs.values():
+            if (job.get("status") in ("queued", "downloading") and job.get("folder")
+                    and Path(job["folder"]).drive.casefold() == drive):
+                items = [self.item_by_id[i] for i in job.get("ids") or [] if i in self.item_by_id]
+                total += download_space_needed(items, Path(job["folder"]))[0]
+        return total
+
+    async def start_download(self, ids, recovered=None, force=False):
         """Queue an in-app transfer without opening Telegram Desktop.
 
         Deduplicate repeated clicks and protect a running file from concurrent
@@ -6828,9 +6954,13 @@ class TelegramBackend:
             job_id = uuid.uuid4().hex[:12]
             chat_name = self.dialog.name if self.dialog else "chat"
             folder = (recovered or {}).get("folder") or str(default_download_folder(chat_name))
+            if recovered is None:
+                check_download_space([self.item_by_id[i] for i in ids], Path(folder),
+                                     self._reserved_space_locked(folder), force)
+            queue_order = self._queue_edge_locked(False)
             self.jobs[job_id] = {
                 "id": job_id, "status": "queued", "current": 0, "total": len(ids),
-                "percent": 0, "name": "Conectando con Telegram…", "error": None,
+                "percent": 0, "name": "En cola", "error": None, "queue_order": queue_order, "_running": False,
                 "folder": folder, "ids": ids, "speed_mbps": 0,
                 "game": self._game_for_file_locked(ids[0]),
                 "created_at": time.time(),
@@ -6852,7 +6982,7 @@ class TelegramBackend:
                 self.pending_downloads.remove(recovered)
                 self.pending_downloads.append(recovered)
             self.jobs[job_id]["pending_record"] = recovered or self.pending_downloads[-1]
-        asyncio.create_task(self._download_job(job_id, ids))
+        self._pump_downloads()
         return job_id
 
     def pause_download(self, job_id):
@@ -6869,6 +6999,9 @@ class TelegramBackend:
                 except Exception:
                     record.pop("paused", None)
                     raise
+            if job.get("status") == "queued" and job.get("_running") is False:
+                job.update({"status": "paused", "name": "Descarga pausada", "speed_mbps": 0})
+                return  # Still waiting: there is no transfer to stop.
             job["_pause_requested"] = True
             event.set()
 
@@ -6878,7 +7011,7 @@ class TelegramBackend:
             event = self.download_cancel_events.get(job_id)
             if not job or not event or job.get("status") not in ("queued", "downloading", "extracting", "paused"):
                 raise ValueError("La descarga ya no está activa.")
-            if job.get("status") == "paused":
+            if job.get("status") == "paused" or job.get("status") == "queued" and job.get("_running") is False:
                 record = job.get("pending_record")
                 if record in self.pending_downloads:
                     index = self.pending_downloads.index(record)
@@ -6891,6 +7024,7 @@ class TelegramBackend:
                 job.update({"status": "cancelled", "name": "Descarga cancelada", "speed_mbps": 0})
             else:
                 job["_pause_requested"] = False
+                job["_cancel_requested"] = True
                 event.set()
 
     async def resume_download(self, job_id):
@@ -6916,9 +7050,10 @@ class TelegramBackend:
                 record["paused"] = True
                 raise
             self.download_cancel_events[job_id] = threading.Event()
-            job.update({"status": "queued", "name": "Reanudando descarga…", "speed_mbps": 0,
-                        "_pause_requested": False})
-        asyncio.create_task(self._download_job(job_id, ids))
+            job.update({"status": "queued", "name": "En cola", "speed_mbps": 0,
+                        "queue_order": self._queue_edge_locked(True),
+                        "_running": False, "_pause_requested": False})
+        self._pump_downloads()
 
     def _download_filename(self, item, message):
         """Keep original multipart names intact; disambiguate actual collisions."""
@@ -6937,6 +7072,10 @@ class TelegramBackend:
                 queued_folder = self.jobs[job_id].get("folder")
             destination = Path(queued_folder) if queued_folder else default_download_folder(self.dialog.name or "chat")
             destination.mkdir(parents=True, exist_ok=True)
+            with self.state_lock:
+                known = [dict(self.item_by_id[i]) for i in ids if i in self.item_by_id]
+            # Hours may have passed in the queue since the first check.
+            check_download_space(known, destination, force=True)
             for pos, message_id in enumerate(ids, 1):
                 if self.download_cancel_events[job_id].is_set():
                     raise asyncio.CancelledError()
@@ -7179,9 +7318,15 @@ class TelegramBackend:
             with self.state_lock:
                 requested = self.download_cancel_events[job_id].is_set()
                 paused = requested and self.jobs[job_id].get("_pause_requested", False)
+                requeued = self.jobs[job_id].pop("_requeue_requested", False) and not paused
+                if requeued and self.jobs[job_id].get("_cancel_requested"):
+                    requeued = False
                 self.jobs[job_id].update({"status": "paused" if paused else "cancelled" if requested else "interrupted",
                                           "name": "Descarga pausada" if paused else "Descarga cancelada" if requested else "Descarga interrumpida",
                                           "speed_mbps": 0})
+                if requeued:
+                    self.download_cancel_events[job_id] = threading.Event()
+                    self.jobs[job_id].update({"status": "queued", "name": "En cola", "remaining_seconds": None})
         except TELEGRAM_TRANSFER_WAIT as exc:
             with self.state_lock:
                 self.jobs[job_id].update({"status": "error", "error": f"Telegram pide esperar {exc.seconds} segundos."})
@@ -7373,10 +7518,10 @@ class Handler(BaseHTTPRequestHandler):
                 b.submit(b.retry_initialize(clear_chat=clear_chat))
                 self._json({"ok": True})
             elif parsed.path == "/api/download":
-                job_id = b.submit(b.start_download(body.get("ids") or [])).result(30)
+                job_id = b.submit(b.start_download(body.get("ids") or [], force=body.get("force") is True)).result(30)
                 self._json({"ok": True, "job_id": job_id})
             elif parsed.path == "/api/download-game":
-                job_id = b.submit(b.start_download_game(body.get("game") or "")).result(30)
+                job_id = b.submit(b.start_download_game(body.get("game") or "", force=body.get("force") is True)).result(30)
                 self._json({"ok": True, "job_id": job_id})
             elif parsed.path == "/api/cancel-download":
                 job_id = str(body.get("job_id") or "")
@@ -7387,6 +7532,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif parsed.path == "/api/resume-download":
                 b.submit(b.resume_download(str(body.get("job_id") or ""))).result(30)
+                self._json({"ok": True})
+            elif parsed.path == "/api/prioritize-download":
+                b.submit(b.prioritize_download(str(body.get("job_id") or ""))).result(30)
                 self._json({"ok": True})
             elif parsed.path == "/api/telegram/desktop":
                 self._json(b.submit(b.open_selected_in_telegram_desktop(body.get("ids") or [])).result(20))
@@ -7414,6 +7562,8 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
             else:
                 self._json({"error": "No encontrado"}, 404)
+        except LowDiskSpace as exc:
+            self._json({"ok": False, "confirm": str(exc)})
         except Exception as exc:
             log(traceback.format_exc())
             self._json({"error": str(exc)}, 400)

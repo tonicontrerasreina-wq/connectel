@@ -34,6 +34,7 @@ type vaultPreferences struct {
 	DisablePlaytimeTracking bool                         `json:"disable_playtime_tracking,omitempty"`
 	PlaytimeAutostart       bool                         `json:"playtime_autostart,omitempty"`
 	GridView                bool                         `json:"grid_view,omitempty"`
+	CloseMode               string                       `json:"close_mode,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -620,6 +621,7 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 	drawSettingsButton(hdc, rect{modeRight + 8, 520, right - 20, 556}, "Actualizar · v"+appVersion, "vault_update_check", false)
 	drawSettingsButton(hdc, rect{28, int32(h - 62), 198, int32(h - 20)}, "Actualizar biblioteca", "refresh", false)
 	drawSettingsButton(hdc, rect{210, int32(h - 62), 390, int32(h - 20)}, "Carpetas de juegos", "vault_paths", false)
+	drawSettingsButton(hdc, rect{402, int32(h - 62), int32(min(702, w-290)), int32(h - 20)}, closeModes[closeModeIndex()].button+"  ▾", "vault_close_mode", false)
 	drawVaultHomeButton(hdc, right, h)
 }
 

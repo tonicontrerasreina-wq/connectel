@@ -372,6 +372,8 @@ type downloadJob struct {
 	Error           string    `json:"error"`
 	Folder          string    `json:"folder"`
 	CreatedAt       float64   `json:"created_at"`
+	Running         bool      `json:"running"`
+	QueueOrder      int       `json:"queue_order"`
 }
 
 type nativeState struct {
@@ -548,6 +550,9 @@ func runNativeApp() error {
 
 	mutex, single := acquireSingleInstanceMutex()
 	if !single {
+		if showRunningInstance() {
+			return nil
+		}
 		return fmt.Errorf("Connectel ya está abierto. Cierra la otra ventana antes de iniciar otra copia")
 	}
 	if mutex != 0 {
@@ -896,7 +901,9 @@ func runNativeWindow() error {
 	javaProfile = loadJavaProfile(savedJavaProfilePath(), availableJavaProfiles())
 	pSetProcessDPIAware.Call()
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	className := utf16("TelegramVaultNativeWindow")
+	className := utf16(nativeWindowClass)
+	created, _, _ := user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(utf16("TaskbarCreated"))))
+	taskbarCreated = uint32(created)
 	cursor, _, _ := pLoadCursorW.Call(0, idcArrow)
 	icon, _, _ := user32.NewProc("LoadIconW").Call(hinst, 1)
 	wc := wndClassEx{
@@ -993,6 +1000,10 @@ func runNativeWindow() error {
 }
 
 func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
+	if message == taskbarCreated && message != 0 && trayHidden.Load() {
+		sendTrayIcon(0, trayTip, "", "") // Explorer restarted and lost the icon.
+		return 0
+	}
 	switch message {
 	case 0x001c: // WM_ACTIVATEAPP
 		if wparam != 0 {
@@ -1228,11 +1239,22 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 	case wmAppJobs:
+		if trayHidden.Load() {
+			updateTrayTip()
+			return 0
+		}
 		if downloadsNeedRepaint() {
 			pInvalidateRect.Call(hwnd, 0, 0)
 		}
 		return 0
 	case wmAppNotifications:
+		if trayHidden.Load() {
+			if title, detail := lastDownloadNotice(); title != "" {
+				trayTip = trayTipText()
+				sendTrayIcon(1, trayTip, translateUI(title), detail)
+			}
+			return 0
+		}
 		pSetTimer.Call(hwnd, notificationToastTimer, 3000, 0)
 		pInvalidateRect.Call(hwnd, 0, 0)
 		return 0
@@ -1338,9 +1360,18 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 	case wmClose:
-		pDestroyWindow.Call(hwnd)
+		handleWindowClose(hwnd, wparam)
+		return 0
+	case wmAppShow:
+		showFromTray(hwnd)
+		return 1
+	case wmAppTray:
+		handleTrayMessage(hwnd, lparam)
 		return 0
 	case wmDestroy:
+		if trayHidden.Swap(false) {
+			sendTrayIcon(2, "", "", "")
+		}
 		stopWheelClock()
 		pPostQuitMessage.Call(0)
 		return 0
@@ -1977,6 +2008,10 @@ func handleClick(x, y int, dbl bool) {
 				chooseDownloadOption(h.Key, h.R)
 				return
 			}
+			if h.Key == "vault_close_mode" {
+				chooseCloseMode(h.R)
+				return
+			}
 			if handleVaultSettingsAction(h.Key) {
 				return
 			}
@@ -2171,9 +2206,7 @@ func handleClick(x, y int, dbl bool) {
 		if inRect(x, y, h.R) {
 			if dbl {
 				go func(id int64) {
-					var out map[string]any
-					err := apiPost("/api/download", map[string]any{"ids": []int64{id}}, &out)
-					setActionResult(err, "Descarga iniciada")
+					postDownload("/api/download", map[string]any{"ids": []int64{id}}, "Descarga iniciada")
 				}(h.ID)
 			} else {
 				ns.Lock()
@@ -2348,7 +2381,7 @@ var gameLaunchClosing atomic.Bool
 func closeAfterGameLaunch() {
 	if mainHWND != 0 {
 		gameLaunchClosing.Store(true)
-		pPostMessageW.Call(mainHWND, wmClose, 0, 0)
+		pPostMessageW.Call(mainHWND, wmClose, closeForGame, 0)
 	}
 }
 func setActionResult(err error, ok string) {
@@ -2406,11 +2439,7 @@ func downloadSelected() {
 		setActionResult(errors.New("Selecciona uno o más archivos de la biblioteca."), "")
 		return
 	}
-	go func() {
-		var out map[string]any
-		err := apiPost("/api/download", map[string]any{"ids": ids}, &out)
-		setActionResult(err, "Descarga iniciada")
-	}()
+	go postDownload("/api/download", map[string]any{"ids": ids}, "Descarga iniciada")
 }
 
 func quickDownloadGame(game string) {
@@ -2418,19 +2447,11 @@ func quickDownloadGame(game string) {
 		setActionResult(errors.New("Selecciona un juego de Telegram."), "")
 		return
 	}
-	go func() {
-		var out map[string]any
-		err := apiPost("/api/download-game", map[string]any{"game": game}, &out)
-		setActionResult(err, "Descarga de "+game+" iniciada en Connectel")
-	}()
+	go postDownload("/api/download-game", map[string]any{"game": game}, "Descarga de "+game+" iniciada en Connectel")
 }
 
 func quickDownloadFile(id int64) {
-	go func() {
-		var out map[string]any
-		err := apiPost("/api/download", map[string]any{"ids": []int64{id}}, &out)
-		setActionResult(err, "Descarga iniciada en Connectel")
-	}()
+	go postDownload("/api/download", map[string]any{"ids": []int64{id}}, "Descarga iniciada en Connectel")
 }
 
 func downloadCurrentGame() {

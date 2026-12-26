@@ -410,7 +410,8 @@ func applyReadyUpdateWhenIdle() {
 			return
 		case <-ticker.C:
 		}
-		if mainHWND == 0 || gameLaunchClosing.Load() {
+		// In the tray it waits: restarting would open a window by itself.
+		if mainHWND == 0 || gameLaunchClosing.Load() || trayHidden.Load() {
 			continue
 		}
 		var jobs struct {
@@ -437,7 +438,7 @@ func applyReadyUpdateWhenIdle() {
 			continue
 		}
 		setUpdateState("applying", "Aplicando la actualización de Connectel…")
-		pPostMessageW.Call(mainHWND, wmClose, 0, 0)
+		pPostMessageW.Call(mainHWND, wmClose, closeForUpdate, 0)
 		return
 	}
 }

@@ -77,7 +77,7 @@ func visibleDownloadJobAt(now time.Time) (downloadJob, bool) {
 			}
 		} else {
 			delete(downloadTerminalSince, job.ID)
-			if active.ID == "" || job.CreatedAt > active.CreatedAt {
+			if active.ID == "" || downloadBefore(job, active) {
 				active = job
 			}
 		}
@@ -176,6 +176,9 @@ func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
 		if job.Status == "paused" {
 			label = "Descarga pausada"
 		}
+		if downloadWaiting(job) {
+			label = "En cola"
+		}
 		text(hdc, label, rect{bounds.Left + 44, bounds.Top, bounds.Right - 60, bounds.Bottom},
 			fontSmall, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		text(hdc, percentLabel, rect{bounds.Right - 58, bounds.Top, bounds.Right - 12, bounds.Bottom},
@@ -185,6 +188,10 @@ func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
 
 	label, color := "Preparando descarga…", cText
 	switch job.Status {
+	case "queued":
+		if downloadWaiting(job) {
+			label = "En cola"
+		}
 	case "downloading":
 		label = "Descargando"
 	case "extracting":
