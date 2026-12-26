@@ -208,6 +208,7 @@ type backdropKey struct {
 	w, h    int
 	reach   int
 	light   bool
+	panel   uintptr
 }
 
 var detailBackdrop struct {
@@ -276,18 +277,55 @@ func scaleBand(s *glassSurface, bmp *gameBitmap, sx, sy, sw, sh int) {
 	}
 }
 
-// bannerHeight follows the shape of the artwork (1920x620), so it is seen whole.
-func bannerHeight(w, h int) int {
-	return max(280, min(w*620/1920, h*54/100))
+func backdropFocus(bmp *gameBitmap, band int) int {
+	const columns, rows = 240, 60
+	if band >= bmp.width {
+		return 0
+	}
+	at := func(cx, ry int) []byte {
+		x, y := (cx*2+1)*bmp.width/(columns*2), (ry*2+1)*bmp.height*85/(rows*200)
+		return bmp.pixels[(y*bmp.width+x)*4:]
+	}
+	var mean [3]float64
+	for i := 0; i < columns*rows; i++ {
+		for k, v := range at(i%columns, i/columns)[:3] {
+			mean[k] += float64(v) / (columns * rows)
+		}
+	}
+	var weight [columns]float64
+	for x := range weight {
+		for y := 0; y < rows; y++ {
+			p := at(x, y)
+			near := at(max(0, x-1), y)
+			for k := range mean {
+				weight[x] += math.Abs(float64(p[k])-mean[k]) + math.Abs(float64(p[k])-float64(near[k]))
+			}
+		}
+		weight[x] *= weight[x] // A figure matters more than a busy background.
+	}
+	wide := max(1, columns*band/bmp.width)
+	best, bestScore := 0, -1.0
+	for left := 0; left <= columns-wide; left++ {
+		score := 0.0
+		for i := 0; i < wide; i++ {
+			t := (float64(i) + 0.5) / float64(wide)
+			score += weight[left+i] * (0.25 + 0.75*smoothstep(t/0.55)) * (1 - 0.85*smoothstep((t-0.78)/0.22))
+		}
+		if score > bestScore {
+			best, bestScore = left, score
+		}
+	}
+	return min(bmp.width-band, best*bmp.width/columns)
 }
 
-// drawDetailBanner shows the artwork across the window with its own colours.
-// Only the corner of the name is shaded, in black or in white.
-func drawDetailBanner(hdc uintptr, bmp *gameBitmap, w, h, reach int, light bool, scroll int) {
-	if bmp == nil || scroll >= h {
+// drawDetailBanner shows the artwork, with its own colours, at the top of the
+// side panel. The corner of the name is shaded in black or white and the end
+// melts into the panel.
+func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, reach int, light bool, scroll int) {
+	if bmp == nil || scroll >= h || w < 1 || h < 1 {
 		return
 	}
-	key := backdropKey{bmp.version, w, h, reach, light}
+	key := backdropKey{bmp.version, w, h, reach, light, cPanel}
 	if detailBackdrop.surface == nil || detailBackdrop.key != key {
 		s := makeGlassSurface(w, h, nil)
 		if s == nil {
@@ -296,7 +334,7 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, w, h, reach int, light bool,
 		sx, sy, sw, sh := 0, 0, bmp.width, bmp.width*h/w
 		if sh > bmp.height {
 			sw, sh = max(1, bmp.height*w/h), bmp.height
-			sx = (bmp.width - sw) / 2
+			sx = backdropFocus(bmp, sw)
 		} else {
 			sh = max(1, sh)
 			sy = (bmp.height - sh) * 35 / 100
@@ -307,15 +345,21 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, w, h, reach int, light bool,
 		if light {
 			base = [3]float64{255, 255, 255}
 		}
+		panel := [3]float64{float64(cPanel >> 16 & 255), float64(cPanel >> 8 & 255), float64(cPanel & 255)}
 		for y := 0; y < h; y++ {
-			dy := float64(h-y) / float64(h)
+			dy := float64(y) / float64(h)
+			end := smoothstep((float64(y+1)/float64(h) - 0.6) / 0.4)
 			for x := 0; x < w; x++ {
 				i := (y*w + x) * 4
+				corner := 0.0
 				if d := math.Hypot(float64(x)/float64(reach), dy); d < 1 {
-					a := 0.94 * smoothstep((1-d)/0.72)
-					noise := float64((x*7+y*13)&15) / 16 // Avoids visible steps.
+					corner = 0.94 * smoothstep((1-d)/0.6)
+				}
+				if corner > 0 || end > 0 {
+					noise := float64((x*7+y*13)&15) / 16 * (1 - end) // Avoids visible steps.
 					for k := 0; k < 3; k++ {
-						pixels[i+k] = byte(math.Min(255, base[k]*a+float64(pixels[i+k])*(1-a)+noise))
+						value := base[k]*corner + float64(pixels[i+k])*(1-corner)
+						pixels[i+k] = byte(math.Min(255, panel[k]*end+value*(1-end)+noise))
 					}
 				}
 				pixels[i+3] = 255
@@ -324,12 +368,62 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, w, h, reach int, light bool,
 		detailBackdrop.surface.close()
 		detailBackdrop.surface, detailBackdrop.key = s, key
 	}
-	glassBlend(hdc, rect{0, int32(-scroll), int32(w), int32(h - scroll)}, detailBackdrop.surface, 255)
+	glassBlend(hdc, rect{int32(left), int32(-scroll), int32(left + w), int32(h - scroll)}, detailBackdrop.surface, 255)
+}
+
+// ---- Main capture ---------------------------------------------------------
+
+var detailCapture struct {
+	surface *glassSurface
+	key     backdropKey
+}
+
+// drawDetailCapture fills the frame with the capture, smooth at any size: GDI
+// would show the square pixels of a picture smaller than the frame.
+func drawDetailCapture(hdc uintptr, r rect, target string, whole bool, radius int32) bool {
+	bmp := getArtwork(target)
+	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	if bmp == nil || w < 1 || h < 1 {
+		return false
+	}
+	sx, sy, sw, sh := 0, 0, bmp.width, bmp.height
+	if whole {
+		if width := h * sw / sh; width < w {
+			r.Left += int32((w - width) / 2)
+			w = max(1, width)
+		} else {
+			height := w * sh / sw
+			r.Top += int32((h - height) / 2)
+			h = max(1, height)
+		}
+		r.Right, r.Bottom = r.Left+int32(w), r.Top+int32(h)
+	} else if sw*h > sh*w {
+		sw = max(1, sh*w/h)
+		sx = (bmp.width - sw) / 2
+	} else {
+		sh = max(1, sw*h/w)
+		sy = (bmp.height - sh) / 2
+	}
+	key := backdropKey{version: bmp.version, w: w, h: h, reach: int(radius)}
+	if detailCapture.surface == nil || detailCapture.key != key {
+		s := makeGlassSurface(w, h, nil)
+		if s == nil {
+			return false
+		}
+		scaleBand(s, bmp, sx, sy, sw, sh)
+		maskRoundedSurface(s, radius)
+		detailCapture.surface.close()
+		detailCapture.surface, detailCapture.key = s, key
+	}
+	blendRoundedSurface(hdc, r, detailCapture.surface)
+	return true
 }
 
 func disposeDetailArt() {
 	detailBackdrop.surface.close()
 	detailBackdrop.surface = nil
+	detailCapture.surface.close()
+	detailCapture.surface = nil
 	detailLogo.surface.close()
 	detailLogo.surface, detailLogo.key = nil, logoKey{}
 }
@@ -372,7 +466,7 @@ func lastPlayedLabel(played, now time.Time) string {
 	return played.Format("02/01/2006")
 }
 
-// gamePlayFacts go beside the play button and gameInfoFacts under the text.
+// gamePlayFacts go under the buttons and gameInfoFacts close the panel.
 func gamePlayFacts(g gameFolder, now time.Time) []detailFact {
 	group := groupedFolder{gameFolder: g, Variants: []gameFolder{g}}
 	facts := []detailFact{{"Estado", gameDetailState(g)}}

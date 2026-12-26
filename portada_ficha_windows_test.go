@@ -74,10 +74,10 @@ func TestBannerShowsTheArtworkWithItsColours(t *testing.T) {
 		if target == nil {
 			t.Fatal("could not create graphics surface")
 		}
-		drawDetailBanner(target.dc, bmp, w, h, 500, false, 0)
+		drawDetailBanner(target.dc, bmp, 0, w, h, 500, false, 0)
 		pGdiFlush.Call()
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(target.bits)), w*h*4)
-		right, corner := pixels[(20*w+900)*4:], pixels[((h-4)*w+4)*4:]
+		right, corner := pixels[(20*w+900)*4:], pixels[(4*w+4)*4:]
 		if right[0] != 200 || right[1] != 120 || right[2] != 40 {
 			t.Errorf("width %d: colour changed to %v", width, right[:3])
 		}
@@ -87,10 +87,15 @@ func TestBannerShowsTheArtworkWithItsColours(t *testing.T) {
 		target.close()
 	}
 	disposeDetailArt()
-	for _, size := range [][2]int{{1040, 680}, {1904, 1000}, {2560, 1369}, {3840, 1000}} {
-		if got := bannerHeight(size[0], size[1]); got < 280 || got > size[1]*54/100 {
-			t.Errorf("%v: %d", size, got)
-		}
+}
+
+func TestGalleryLeavesOutSmallThumbnails(t *testing.T) {
+	small, big, other := "https://a.net/1.jpg.240p.jpg", "https://a.net/2.1920x1080.jpg", "https://a.net/3.1920x1080.jpg"
+	if got := detailGalleryPictures(gameFolder{}, gameMetadata{Screenshots: []string{small, big, other}}); len(got) != 2 || got[0] != big {
+		t.Fatalf("thumbnails must not lead the gallery: %v", got)
+	}
+	if got := detailGalleryPictures(gameFolder{}, gameMetadata{Screenshots: []string{small}}); len(got) != 1 {
+		t.Fatal("a thumbnail is better than nothing")
 	}
 }
 
