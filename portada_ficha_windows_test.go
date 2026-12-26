@@ -1,0 +1,138 @@
+//go:build windows
+
+package main
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+func testLogo(t *testing.T, ink color.NRGBA, area image.Rectangle) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 200, 100))
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		for x := area.Min.X; x < area.Max.X; x++ {
+			if area == img.Rect || x/10%2 == 0 { // Letters leave gaps.
+				img.SetNRGBA(x, y, ink)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestLogoIsTrimmedAndVisibleInBothThemes(t *testing.T) {
+	white := decodeLogo(testLogo(t, color.NRGBA{255, 255, 255, 255}, image.Rect(20, 30, 171, 60)))
+	if white == nil || white.width > 151 || white.height != 30 {
+		t.Fatalf("unexpected logo: %+v", white)
+	}
+	for _, light := range []bool{false, true} {
+		if shade, ok := logoShade(white, light); shade || !ok {
+			t.Fatal("a white logo needs a black shade in both themes")
+		}
+	}
+	black := decodeLogo(testLogo(t, color.NRGBA{0, 0, 0, 255}, image.Rect(20, 30, 171, 60)))
+	for _, light := range []bool{false, true} {
+		if shade, ok := logoShade(black, light); !shade || !ok {
+			t.Fatal("a black logo needs a white shade in both themes")
+		}
+	}
+	red := decodeLogo(testLogo(t, color.NRGBA{230, 90, 60, 255}, image.Rect(20, 30, 171, 60)))
+	for _, light := range []bool{false, true} {
+		if shade, ok := logoShade(red, light); shade != light || !ok {
+			t.Fatal("a logo that reads well follows the theme")
+		}
+	}
+	if decodeLogo(testLogo(t, color.NRGBA{200, 40, 40, 255}, image.Rect(0, 0, 200, 100))) != nil || decodeLogo([]byte("no")) != nil {
+		t.Fatal("a picture with a background is not a logo")
+	}
+	for _, size := range [][2]int{{640, 100}, {360, 360}, {60, 20}, {100, 900}} {
+		if w, h := logoSize(size[0], size[1], 460, 165); w > 460 || h > 165 || w < 1 || h < 1 {
+			t.Fatalf("%v: %dx%d", size, w, h)
+		}
+	}
+}
+
+func TestBannerShowsTheArtworkWithItsColours(t *testing.T) {
+	// Enlarged and reduced: far from the name nothing may change.
+	for _, width := range []int{320, 2400} {
+		bmp := &gameBitmap{version: artworkVersion.Add(1), width: width, height: width * 620 / 1920}
+		bmp.pixels = bytes.Repeat([]byte{200, 120, 40, 255}, bmp.width*bmp.height)
+		const w, h = 960, 310
+		target := makeGlassSurface(w, h, nil)
+		if target == nil {
+			t.Fatal("could not create graphics surface")
+		}
+		drawDetailBanner(target.dc, bmp, w, h, 500, false, 0)
+		pGdiFlush.Call()
+		pixels := unsafe.Slice((*byte)(unsafe.Pointer(target.bits)), w*h*4)
+		right, corner := pixels[(20*w+900)*4:], pixels[((h-4)*w+4)*4:]
+		if right[0] != 200 || right[1] != 120 || right[2] != 40 {
+			t.Errorf("width %d: colour changed to %v", width, right[:3])
+		}
+		if corner[0] > 40 {
+			t.Errorf("width %d: the corner of the name is not shaded: %v", width, corner[:3])
+		}
+		target.close()
+	}
+	disposeDetailArt()
+	for _, size := range [][2]int{{1040, 680}, {1904, 1000}, {2560, 1369}, {3840, 1000}} {
+		if got := bannerHeight(size[0], size[1]); got < 280 || got > size[1]*54/100 {
+			t.Errorf("%v: %d", size, got)
+		}
+	}
+}
+
+func TestShortDescriptionEndsWell(t *testing.T) {
+	sentence := strings.Repeat("a", 60) + ". " + strings.Repeat("palabra ", 30)
+	if got := shortDescription(sentence, 100); got != strings.Repeat("a", 60)+"." {
+		t.Fatal(got)
+	}
+	if got := shortDescription(strings.Repeat("palabra, ", 40), 100); !strings.HasSuffix(got, "palabra…") {
+		t.Fatal(got)
+	}
+	if got := shortDescription("Corta.", 100); got != "Corta." {
+		t.Fatal(got)
+	}
+}
+
+func TestLastPlayedLabel(t *testing.T) {
+	now := time.Date(2026, 3, 10, 0, 30, 0, 0, time.Local)
+	for want, played := range map[string]time.Time{
+		"Hoy": now.Add(-10 * time.Minute), "Ayer": now.Add(-time.Hour), "Esta semana": now.AddDate(0, 0, -5), "01/02/2026": time.Date(2026, 2, 1, 9, 0, 0, 0, time.Local),
+	} {
+		if got := lastPlayedLabel(played, now); got != want {
+			t.Errorf("got %q want %q", got, want)
+		}
+	}
+}
+
+func TestSpanishDescriptionsAreKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.json")
+	if len(loadSpanishDescriptions(path)) != 0 {
+		t.Fatal("nothing saved yet")
+	}
+	if err := os.WriteFile(path, []byte(`{"the game":"el juego"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if loadSpanishDescriptions(path)["the game"] != "el juego" {
+		t.Fatal("saved translation lost")
+	}
+	if err := os.WriteFile(path, []byte(`null`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if loadSpanishDescriptions(path) == nil {
+		t.Fatal("a damaged file must give an empty map")
+	}
+}

@@ -72,12 +72,21 @@ func detailGalleryPictures(g gameFolder, m gameMetadata) []string {
 	return pictures
 }
 
+// detailPagePictures leaves out the capture that is already the backdrop.
+func detailPagePictures(g gameFolder, m gameMetadata) []string {
+	pictures := detailGalleryPictures(g, m)
+	if len(pictures) > 3 && pictures[0] == m.Screenshots[0] && detailArt(g).Hero == "" {
+		return pictures[1:]
+	}
+	return pictures
+}
+
 func moveDetailImage(forward bool) {
 	if detailGame == nil {
 		return
 	}
 	m, _ := cachedGameMetadata(*detailGame)
-	count := len(detailGalleryPictures(*detailGame, m))
+	count := len(detailPagePictures(*detailGame, m))
 	if count < 2 {
 		return
 	}
@@ -346,45 +355,9 @@ func gameDetailState(g gameFolder) string {
 	case g.Installing:
 		return installProgressLabel(g)
 	case g.Installed != nil && *g.Installed:
-		return "Instalado · listo para jugar"
+		return "Instalado"
 	}
-	return "En tu biblioteca"
-}
-
-// detailBackdropArt prefers the wide artwork without a logo, then a capture:
-// a small store header would look blurred across the window.
-func detailBackdropArt(g gameFolder, m gameMetadata) *gameBitmap {
-	art := gameShelfArt(groupedFolder{gameFolder: g, Variants: []gameFolder{g}})
-	candidates := []string{art.Hero}
-	if len(m.Screenshots) > 0 {
-		candidates = append(candidates, m.Screenshots[0])
-	}
-	for _, target := range append(candidates, art.Wide, m.Cover, gameCover(g)) {
-		if target == "" {
-			continue
-		}
-		if bmp := getArtwork(target); bmp != nil {
-			return bmp
-		}
-		if !artworkFailed(target) {
-			return nil // Wait for the best one instead of showing several in a row.
-		}
-	}
-	return nil
-}
-
-// detailThumbLayout picks the number of columns that gives the largest
-// thumbnails beside the main picture.
-func detailThumbLayout(count, width, height int) (columns, thumbW, thumbH int) {
-	const gap = 12
-	for c := 1; c <= 3; c++ {
-		rows := (count + c - 1) / c
-		w := min((width-gap*(c-1))/c, (height-gap*(rows-1))/max(1, rows)*16/9)
-		if w > thumbW {
-			columns, thumbW = c, w
-		}
-	}
-	return max(1, columns), thumbW, thumbW * 9 / 16
+	return "Sin instalar"
 }
 
 func measureText(hdc uintptr, value string, width int, font uintptr) int {
@@ -463,40 +436,48 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	}
 	ns.RUnlock()
 
-	// Text block over the artwork.
-	textW := min(contentW, max(520, min(760, w*48/100)))
+	// Banner: the artwork with the logo, or the name, in its corner.
+	bannerH := bannerHeight(w, h)
+	titleW := min(contentW, max(340, w*34/100))
 	title := gameDisplayName(g)
-	titleFont, titleH := fontBig, 80
-	if textWidth(hdc, translateUI(title), fontBig) > textW {
-		titleFont, titleH = fontHero, 48
-	}
-	tags := strings.Join(m.Genres, "   ·   ")
-	if tags == "" {
-		tags = "VIDEOJUEGO"
-	}
-	facts := make([]string, 0, 3)
-	for _, fact := range []string{providerLabel(g.Source), m.Developer, m.Release} {
-		if fact != "" {
-			facts = append(facts, fact)
+	backdrop := detailBackdropArt(g, m, w)
+	var logo *glassSurface
+	waitingLogo, lightShade := false, vaultPrefs.Light
+	if target := detailArt(g).Logo; target != "" && backdrop != nil {
+		picture := loadDetailPicture(target, false)
+		if picture.bmp != nil {
+			logo, lightShade = detailLogoSurface(picture.bmp, titleW, bannerH*42/100)
+		} else if !picture.done && time.Since(picture.started) < 1500*time.Millisecond {
+			waitingLogo = true // Do not swap the name for the logo at once.
+			time.AfterFunc(1500*time.Millisecond, func() { pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0) })
 		}
 	}
-	summary := m.Description
-	if summary == "" {
-		summary = "Descripción no disponible."
-	}
-	// Prefer a complete sentence, with a bounded fallback when there is none.
-	longDescription := len([]rune(summary)) > 300
-	if runes := []rune(summary); longDescription && !detailDescriptionExpanded {
-		short := string(runes[:300])
-		if cut := strings.LastIndexAny(short, ".!? "); cut > 140 {
-			short = short[:cut+1]
+	titleFont, titleLine := fontBig, 78
+	titleLines := []string{title}
+	if textWidth(hdc, translateUI(title), fontBig) > titleW {
+		titleFont, titleLine = fontMid, 52
+		titleLines = strings.Split(wrapCardTitle(hdc, title, titleW, fontMid), "\n")
+		if len(titleLines) > 2 {
+			titleFont, titleLine = fontHero, 42
+			titleLines = strings.Split(wrapCardTitle(hdc, title, titleW, fontHero), "\n")
 		}
-		summary = strings.TrimSpace(short) + "…"
 	}
-	summaryH := max(20, measureText(hdc, summary, textW, fontBody))
-	moreH := 0
-	if longDescription {
-		moreH = 26
+	titleH := titleLine * len(titleLines)
+	if logo != nil {
+		titleH = logo.height
+	}
+	if backdrop == nil && ready && len(detailPagePictures(g, m)) == 0 {
+		bannerH = top + 40 + titleH + 28 // No picture is expected.
+	}
+
+	// Bar with the buttons and, at their right or below, the play facts.
+	const barPad = 18
+	facts := gamePlayFacts(g, time.Now())
+	factX := make([]int, len(facts))
+	factsW := 0
+	for i, fact := range facts {
+		factX[i] = factsW
+		factsW += max(textWidth(hdc, translateUI(fact.label), fontSmall), textWidth(hdc, translateUI(fact.value), fontBody)) + 36
 	}
 	actions := gameDetailActions(g, trailer, otherInstall, otherInstalling)
 	buttons := make([]rect, len(actions)) // Relative to the first button.
@@ -504,41 +485,88 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	for i, action := range actions {
 		width := textWidth(hdc, translateUI(action.label), fontBody) + 40
 		if action.accent {
-			width = max(width, 170)
+			width = max(width, 200)
 		}
-		width = min(width, textW)
-		if x > 0 && x+width > textW {
-			x, rowY = 0, rowY+52
+		width = min(width, contentW)
+		if x > 0 && x+width > contentW {
+			x, rowY = 0, rowY+56
 		}
-		buttons[i] = rect{int32(x), int32(rowY), int32(x + width), int32(rowY + 42)}
+		buttons[i] = rect{int32(x), int32(rowY), int32(x + width), int32(rowY + 46)}
 		x += width + 10
 	}
-	buttonsH := 0
-	if len(actions) > 0 {
-		buttonsH = rowY + 42
+	factsLeft, factsY := left+x+26, rowY+1
+	barH := barPad*2 + rowY + 46
+	if factsLeft+factsW > right {
+		factsLeft, factsY = left, rowY+58
+		barH += 56
 	}
-	blockH := 24 + titleH + 26 + 14 + summaryH + moreH + 16 + 24 + 12 + buttonsH
-	heroH := max(top+18+blockH+30, h*56/100)
 
-	// Gallery: one large picture and its thumbnails.
-	pictures := detailGalleryPictures(g, m)
+	// Below: the gallery and, beside it, the text about the game.
+	pictures := detailPagePictures(g, m)
+	if len(pictures) == 1 && pictures[0] == m.Cover && detailArt(g).Hero != "" {
+		pictures = nil // The banner already shows it better.
+	}
 	if detailImage >= len(pictures) {
 		detailImage = 0
 	}
-	thumbs := min(6, len(pictures))
-	pictureH := max(240, min(620, min(contentW*62/100*9/16, bottom-top-40)))
-	pictureW := pictureH * 16 / 9
-	if pictureW > contentW {
-		pictureW, pictureH = contentW, contentW*9/16
+	const strip = 6
+	beside := contentW >= 880
+	galleryW := contentW
+	if beside {
+		galleryW = contentW * 64 / 100
 	}
-	thumbColumns, thumbW, thumbH := 1, 0, 0
-	if thumbs > 1 {
-		thumbColumns, thumbW, thumbH = detailThumbLayout(thumbs, contentW-pictureW-16, pictureH)
+	pictureH := min(galleryW*9/16, max(240, bottom-top-110))
+	galleryW = pictureH * 16 / 9
+	thumbW := (galleryW - 10*(strip-1)) / strip
+	thumbH := thumbW * 9 / 16
+	galleryH := pictureH
+	if len(pictures) > 1 {
+		galleryH += 10 + thumbH
+	}
+	infoX, infoW := left, contentW
+	if len(pictures) == 0 && ready {
+		pictureH, galleryH = 0, 0 // An empty frame would only take space.
+		infoW = min(contentW, 760)
+	} else if beside {
+		infoX = left + galleryW + 32
+		infoW = right - infoX
+	}
+	summary := plainDescription.Replace(m.Description)
+	if summary == "" && !ready {
+		summary = "Buscando información del juego…"
+	}
+	const summaryLimit = 420
+	longDescription := len([]rune(summary)) > summaryLimit
+	if !detailDescriptionExpanded {
+		summary = shortDescription(summary, summaryLimit)
+	}
+	summaryH := 0
+	if summary != "" {
+		summaryH = 38 + measureText(hdc, summary, infoW, fontRead) + 8
+	}
+	if longDescription {
+		summaryH += 26
+	}
+	info := gameInfoFacts(g, m)
+	infoValueX := 124
+	infoRowH := make([]int, len(info))
+	infoH := summaryH + 12
+	for i, fact := range info {
+		infoRowH[i] = max(20, measureText(hdc, fact.value, infoW-infoValueX, fontBody)) + 10
+		infoH += infoRowH[i]
+	}
+	infoH += 48 // Source or retry.
+	bodyY := bannerH + barH + 24
+	galleryY, infoY := bodyY, bodyY
+	bodyH := max(galleryH, infoH)
+	if infoX == left && pictureH > 0 {
+		infoY += galleryH + 22
+		bodyH = galleryH + 22 + infoH
 	}
 	recRows := (len(recommendations) + recColumns - 1) / recColumns
-	contentH := heroH - top + pictureH + 12 + 40
+	contentH := bodyY - top + bodyH + 12
 	if len(recommendations) > 0 {
-		contentH += 62 + recRows*(gameCardHeight+16)
+		contentH += 58 + recRows*(gameCardHeight+16)
 	}
 	maxScroll := max(0, contentH-(bottom-top))
 	scroll = min(scroll, maxScroll)
@@ -548,37 +576,25 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	ns.Unlock()
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
 
-	drawDetailBackdrop(hdc, detailBackdropArt(g, m), w, heroH+90, scroll)
+	drawDetailBanner(hdc, backdrop, w, bannerH, min(w*62/100, titleW*165/100), lightShade, scroll)
+	const single = dtSingleLine | dtVCenter | dtEndEllipsis
+	titleY := bannerH - 30 - titleH - scroll
+	if logo != nil {
+		glassBlend(hdc, rect{int32(left), int32(titleY), int32(left + logo.width), int32(titleY + logo.height)}, logo, 255)
+	} else if !waitingLogo {
+		for i, value := range titleLines {
+			text(hdc, value, rect{int32(left), int32(titleY + i*titleLine), int32(left + titleW), int32(titleY + (i+1)*titleLine)}, titleFont, cText, single)
+		}
+	}
 	detailButton(hdc, rect{28, 20, 164, 58}, "← Biblioteca", "back", false)
 	hit := func(r rect, key, value string, id int) {
 		detailHits = append(detailHits, hitRect{R: visibleCardRect(r, top, bottom), Key: key, Text: value, ID: int64(id)})
 	}
 	drawScrollableLayer(hdc, rect{0, top, int32(w), int32(bottom)}, func() {
-		y := heroH - 30 - blockH - scroll
-		line := func(value string, height int, font, color, flags uintptr) {
-			text(hdc, value, rect{int32(left), int32(y), int32(left + textW), int32(y + height)}, font, color, flags)
-			y += height
-		}
-		const single = dtSingleLine | dtVCenter | dtEndEllipsis
-		line(tags, 24, fontSmall, cAccent2, single)
-		line(title, titleH, titleFont, cText, single)
-		line(strings.Join(facts, "  ·  "), 26, fontSmall, cMuted, single)
-		y += 14
-		line(summary, summaryH, fontBody, cText, dtWordBreak)
-		if longDescription {
-			label := "Ver más"
-			if detailDescriptionExpanded {
-				label = "Ver menos"
-			}
-			link := rect{int32(left), int32(y), int32(left+textWidth(hdc, translateUI(label), fontSmall)) + 4, int32(y + moreH)}
-			text(hdc, label, link, fontSmall, cAccent2, dtSingleLine|dtVCenter)
-			hit(link, "description_more", "", 0)
-			y += moreH
-		}
-		y += 16
-		drawProviderIcon(hdc, rect{int32(left), int32(y + 1), int32(left + 22), int32(y + 23)}, g.Source)
-		text(hdc, gameDetailState(g), rect{int32(left + 31), int32(y), int32(left + textW), int32(y + 24)}, fontBody, cAccent2, single)
-		y += 36
+		y := bannerH - scroll
+		fill(hdc, rect{0, int32(y), int32(w), int32(y + barH)}, cPanel)
+		fill(hdc, rect{0, int32(y + barH - 1), int32(w), int32(y + barH)}, cLine)
+		y += barPad
 		for i, action := range actions {
 			r := buttons[i]
 			r = rect{r.Left + int32(left), r.Top + int32(y), r.Right + int32(left), r.Bottom + int32(y)}
@@ -587,15 +603,61 @@ func drawGameDetails(hdc uintptr, w, h int) {
 				hit(r, action.key, action.text, 0)
 			}
 		}
+		for i, fact := range facts {
+			x, fy := factsLeft+factX[i], y+factsY
+			text(hdc, fact.label, rect{int32(x), int32(fy), int32(right), int32(fy + 20)}, fontSmall, cMuted, single)
+			text(hdc, fact.value, rect{int32(x), int32(fy + 20), int32(right), int32(fy + 44)}, fontBody, cText, single)
+		}
 
-		y = heroH - scroll
-		picture := rect{int32(left), int32(y), int32(left + pictureW), int32(y + pictureH)}
-		drawGlassPanel(hdc, picture, 24, 0)
+		// Text about the game.
+		y = infoY - scroll
+		if summary != "" {
+			text(hdc, "Acerca del juego", rect{int32(infoX), int32(y - 4), int32(infoX + infoW), int32(y + 28)}, fontTitle, cText, single)
+			end := y + summaryH
+			if longDescription {
+				end -= 26
+				label := "Ver más"
+				if detailDescriptionExpanded {
+					label = "Ver menos"
+				}
+				link := rect{int32(infoX), int32(end), int32(infoX+textWidth(hdc, translateUI(label), fontSmall)) + 4, int32(end + 24)}
+				text(hdc, label, link, fontSmall, cAccent2, dtSingleLine|dtVCenter)
+				hit(link, "description_more", "", 0)
+			}
+			text(hdc, summary, rect{int32(infoX), int32(y + 38), int32(infoX + infoW), int32(end)}, fontRead, glassMix(cText, cMuted, 0.3), dtWordBreak)
+		}
+		y += summaryH + 12
+		for i, fact := range info {
+			text(hdc, fact.label, rect{int32(infoX), int32(y), int32(infoX + infoValueX - 8), int32(y + 20)}, fontBody, cMuted, single)
+			text(hdc, fact.value, rect{int32(infoX + infoValueX), int32(y), int32(infoX + infoW), int32(y + infoRowH[i])}, fontBody, cText, dtWordBreak)
+			y += infoRowH[i]
+		}
+		if m.SourceURL != "" {
+			r := rect{int32(infoX), int32(y + 6), int32(infoX) + detailInlineWidth(hdc, m.Source, fontSmall) + 2, int32(y + 36)}
+			text(hdc, m.Source, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, top, bottom))), dtSingleLine|dtVCenter)
+			hit(r, "source", m.SourceURL, 0)
+		} else if ready {
+			r := rect{int32(infoX), int32(y + 6), int32(infoX + 180), int32(y + 44)}
+			drawButton(hdc, r, "Reintentar búsqueda", false)
+			hit(r, "retry", "", 0)
+		}
+
+		y = galleryY - scroll
+		picture := rect{int32(left), int32(y), int32(left + galleryW), int32(y + pictureH)}
 		target := ""
 		if len(pictures) > 0 {
 			target = pictures[detailImage]
 		}
-		if !drawRoundedArtwork(hdc, picture, target, true, 24) {
+		if pictureH > 0 {
+			drawGlassPanel(hdc, picture, 16, 0)
+		}
+		// Captures fill the frame; a cover of another shape is shown whole.
+		whole := false
+		if bmp := getArtwork(target); bmp != nil {
+			shape := float64(bmp.width) / float64(bmp.height)
+			whole = target == m.Cover && (shape < 1.5 || shape > 2)
+		}
+		if pictureH > 0 && !drawRoundedArtwork(hdc, picture, target, whole, 16) {
 			label := "Buscando imágenes del juego…"
 			if ready && target == "" {
 				label = "No se han encontrado imágenes verificadas"
@@ -615,32 +677,22 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			drawGalleryArrow(hdc, visibleCardRect(next, top, bottom), "▶")
 			hit(previous, "image_previous", "", (detailImage+count-1)%count)
 			hit(next, "image_next", "", (detailImage+1)%count)
-			for i := 0; i < thumbs && thumbW >= 40; i++ {
-				tx := left + pictureW + 16 + (i%thumbColumns)*(thumbW+12)
-				ty := y + (i/thumbColumns)*(thumbH+12)
+			first := detailImage / strip * strip
+			for i := first; i < count && i < first+strip; i++ {
+				tx, ty := left+(i-first)*(thumbW+10), y+pictureH+10
 				r := rect{int32(tx), int32(ty), int32(tx + thumbW), int32(ty + thumbH)}
-				drawGlassPanel(hdc, r, 16, 0)
-				drawRoundedArtwork(hdc, r, pictures[i], false, 16)
+				drawGlassPanel(hdc, r, 10, 0)
+				drawRoundedArtwork(hdc, r, pictures[i], false, 10)
 				if i == detailImage {
-					strokeRound(hdc, r, cAccent2, 2, 16)
+					strokeRound(hdc, r, cAccent2, 2, 10)
 				}
 				hit(r, "image", "", i)
 			}
 		}
-		y += pictureH + 12
-		if m.SourceURL != "" {
-			r := rect{int32(left), int32(y), int32(left) + detailInlineWidth(hdc, m.Source, fontSmall) + 2, int32(y + 30)}
-			text(hdc, m.Source, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, top, bottom))), dtSingleLine|dtVCenter)
-			hit(r, "source", m.SourceURL, 0)
-		} else if ready {
-			r := rect{int32(left), int32(y), int32(left + 180), int32(y + 38)}
-			drawButton(hdc, r, "Reintentar búsqueda", false)
-			hit(r, "retry", "", 0)
-		}
 		if len(recommendations) == 0 {
 			return
 		}
-		y += 52
+		y = bodyY + bodyH + 12 - scroll
 		text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(y), int32(right), int32(y + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
 		for i, candidate := range recommendations {
 			row := i / recColumns

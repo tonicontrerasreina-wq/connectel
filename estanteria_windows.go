@@ -28,6 +28,8 @@ var (
 
 	fontHero  uintptr
 	fontBig   uintptr
+	fontMid   uintptr
+	fontRead  uintptr // Paragraphs of the game page.
 	fontSpine uintptr // Rotated 90 degrees, read from bottom to top.
 	pTextOutW = gdi32.NewProc("TextOutW")
 )
@@ -42,6 +44,8 @@ func createDisplayFonts() {
 	fontTitle = font(24, 700, 0)
 	fontHero = font(34, 700, 0)
 	fontBig = font(68, 700, 0)
+	fontMid = font(46, 700, 0)
+	fontRead, _, _ = pCreateFontW.Call(^uintptr(16), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16("Segoe UI Variable Text"))))
 	fontSpine = font(18, 600, 900)
 }
 

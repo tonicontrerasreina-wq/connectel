@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -13,12 +15,27 @@ import (
 
 var spanishDescriptions = struct {
 	sync.Mutex
+	once    sync.Once
 	values  map[string]string
 	pending map[string]bool
-}{values: map[string]string{}, pending: map[string]bool{}}
+	failed  map[string]time.Time
+}{values: map[string]string{}, pending: map[string]bool{}, failed: map[string]time.Time{}}
+
+// The translation service has a daily quota, so results are kept on disk.
+func spanishDescriptionsPath() string {
+	return filepath.Join(os.Getenv("LOCALAPPDATA"), "TelegramFileDownloader", "spanish-descriptions.json")
+}
+
+func loadSpanishDescriptions(path string) map[string]string {
+	values := map[string]string{}
+	if raw, err := os.ReadFile(path); err == nil && (json.Unmarshal(raw, &values) != nil || values == nil) {
+		return map[string]string{}
+	}
+	return values
+}
 
 // Translate text that appears to be English; keep Spanish text unchanged.
-// When translation is unavailable show an explicit Spanish fallback.
+// When translation is unavailable the original is shown and tried again later.
 func spanishDescription(source string) string {
 	lower := " " + strings.ToLower(source) + " "
 	english := 0
@@ -41,14 +58,19 @@ func spanishDescription(source string) string {
 		sourceLanguage = "fr"
 	}
 	spanishDescriptions.Lock()
+	spanishDescriptions.once.Do(func() { spanishDescriptions.values = loadSpanishDescriptions(spanishDescriptionsPath()) })
 	if value, ok := spanishDescriptions.values[source]; ok {
 		spanishDescriptions.Unlock()
 		return value
 	}
+	if at, ok := spanishDescriptions.failed[source]; ok && time.Since(at) < 15*time.Minute {
+		spanishDescriptions.Unlock()
+		return source
+	}
 	if !spanishDescriptions.pending[source] {
 		spanishDescriptions.pending[source] = true
 		go func() {
-			result := "Descripción en español no disponible."
+			result := ""
 			runes := []rune(source)
 			var parts []string
 			for len(runes) > 0 {
@@ -85,7 +107,15 @@ func spanishDescription(source string) string {
 				result = catalogText(strings.Join(translated, " "))
 			}
 			spanishDescriptions.Lock()
-			spanishDescriptions.values[source] = result
+			if result == "" {
+				spanishDescriptions.failed[source] = time.Now()
+			} else {
+				spanishDescriptions.values[source] = result
+				delete(spanishDescriptions.failed, source)
+				if raw, err := json.Marshal(spanishDescriptions.values); err == nil {
+					_ = writeArtworkCache(spanishDescriptionsPath(), raw)
+				}
+			}
 			delete(spanishDescriptions.pending, source)
 			spanishDescriptions.Unlock()
 			pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0)

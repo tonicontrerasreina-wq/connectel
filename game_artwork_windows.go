@@ -107,6 +107,14 @@ func allowedArtwork(target string) bool {
 	return strings.Contains(host, ".")
 }
 func decodeArtwork(raw []byte) *gameBitmap {
+	bmp := decodeArtworkSized(raw, 1920, 1200)
+	if bmp != nil {
+		bmp.frosted = makeFrostedBitmap(bmp)
+	}
+	return bmp
+}
+
+func decodeArtworkSized(raw []byte, maxWidth, maxHeight int) *gameBitmap {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 32000000 {
 		return nil
@@ -119,14 +127,14 @@ func decodeArtwork(raw []byte) *gameBitmap {
 	// displays. The former 960x600 nearest-neighbour reduction made every large
 	// cover/gallery image visibly soft or jagged when stretched by GDI.
 	scale := 1.0
-	if cfg.Width > 1920 {
-		widthScale := 1920.0 / float64(cfg.Width)
+	if cfg.Width > maxWidth {
+		widthScale := float64(maxWidth) / float64(cfg.Width)
 		if widthScale < scale {
 			scale = widthScale
 		}
 	}
-	if cfg.Height > 1200 {
-		heightScale := 1200.0 / float64(cfg.Height)
+	if cfg.Height > maxHeight {
+		heightScale := float64(maxHeight) / float64(cfg.Height)
 		if heightScale < scale {
 			scale = heightScale
 		}
@@ -170,7 +178,6 @@ func decodeArtwork(raw []byte) *gameBitmap {
 		}
 	}
 	bmp = trimArtworkBlackBars(bmp)
-	bmp.frosted = makeFrostedBitmap(bmp)
 	bmp.version = artworkVersion.Add(1)
 	return bmp
 }

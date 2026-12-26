@@ -141,16 +141,6 @@ func TestProgressColourComesFromTheCover(t *testing.T) {
 	}
 }
 
-func TestDetailThumbnailsFitBesideThePicture(t *testing.T) {
-	for _, c := range [][3]int{{6, 330, 340}, {6, 718, 620}, {4, 718, 620}, {6, 1378, 620}, {2, 300, 400}} {
-		columns, w, h := detailThumbLayout(c[0], c[1], c[2])
-		rows := (c[0] + columns - 1) / columns
-		if w < 60 || columns*w+(columns-1)*12 > c[1] || rows*h+(rows-1)*12 > c[2] {
-			t.Errorf("%v: %d columns of %dx%d", c, columns, w, h)
-		}
-	}
-}
-
 func TestBellStaysAwayFromTheOtherHeaderButtons(t *testing.T) {
 	oldDetail, oldView, oldHits := detailGame, telegramView, actionHits
 	defer func() { detailGame, telegramView, actionHits = oldDetail, oldView, oldHits }()

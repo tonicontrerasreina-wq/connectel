@@ -984,7 +984,7 @@ func runNativeWindow() error {
 	close(uiStop)
 	disposeShelf()
 	disposeGlass()
-	for _, h := range []uintptr{fontTitle, fontHero, fontBig, fontSpine, fontCard, fontCardSmall, fontBody, fontSmall, editBrush, searchBrush} {
+	for _, h := range []uintptr{fontTitle, fontHero, fontBig, fontMid, fontRead, fontSpine, fontCard, fontCardSmall, fontBody, fontSmall, editBrush, searchBrush} {
 		if h != 0 {
 			pDeleteObject.Call(h)
 		}

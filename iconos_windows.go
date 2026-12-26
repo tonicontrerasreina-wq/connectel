@@ -7,7 +7,6 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unsafe"
 )
 
 // ---- Interface icons ------------------------------------------------------
@@ -283,68 +282,10 @@ func spineHero(target string) *gameBitmap {
 	return bmp
 }
 
-// ---- Backdrop of the game page --------------------------------------------
-
-type backdropKey struct {
-	version uint64
-	w, h    int
-}
-
-var detailBackdrop struct {
-	surface *glassSurface
-	key     backdropKey
-}
-
-// drawDetailBackdrop spreads the artwork behind the title. It melts into the
-// window at the left, under the text, and at the bottom.
-func drawDetailBackdrop(hdc uintptr, bmp *gameBitmap, w, h, scroll int) {
-	if bmp == nil || w <= 0 || scroll >= h {
-		return
-	}
-	key := backdropKey{bmp.version, w, h}
-	if detailBackdrop.surface == nil || detailBackdrop.key != key {
-		s := makeGlassSurface(w, h, nil)
-		if s == nil {
-			return
-		}
-		sw, sh := bmp.width, bmp.width*h/w
-		sx, sy := 0, (bmp.height-sh)/3
-		if sh > bmp.height {
-			sw, sh = bmp.height*w/h, bmp.height
-			sx, sy = (bmp.width-sw)/2, 0
-		}
-		header := glassBitmapInfo{Size: 40, Width: int32(bmp.width), Height: -int32(bmp.height), Planes: 1, BitCount: 32}
-		pSetStretchBltMode.Call(s.dc, 4)
-		pStretchDIBits.Call(s.dc, 0, 0, uintptr(w), uintptr(h), uintptr(sx), uintptr(sy), uintptr(sw), uintptr(sh),
-			uintptr(unsafe.Pointer(&bmp.pixels[0])), uintptr(unsafe.Pointer(&header)), 0, srccopy)
-		pGdiFlush.Call()
-		pixels := unsafe.Slice((*byte)(unsafe.Pointer(s.bits)), w*h*4)
-		across := make([]float64, w)
-		for x := range across {
-			across[x] = 0.1 + 0.82*smoothstep((float64(x)/float64(w)-0.28)/0.46)
-		}
-		for y := 0; y < h; y++ {
-			down := 255 * (1 - smoothstep((float64(y)/float64(h)-0.42)/0.58))
-			for x := 0; x < w; x++ {
-				a := int(across[x] * down)
-				i := (y*w + x) * 4
-				pixels[i] = byte(int(pixels[i]) * a / 255)
-				pixels[i+1] = byte(int(pixels[i+1]) * a / 255)
-				pixels[i+2] = byte(int(pixels[i+2]) * a / 255)
-				pixels[i+3] = byte(a)
-			}
-		}
-		detailBackdrop.surface.close()
-		detailBackdrop.surface, detailBackdrop.key = s, key
-	}
-	glassBlend(hdc, rect{0, int32(-scroll), int32(w), int32(h - scroll)}, detailBackdrop.surface, 255)
-}
-
 func disposeIcons() {
 	for _, s := range iconSurfaces {
 		s.close()
 	}
 	iconSurfaces = map[iconKey]*glassSurface{}
-	detailBackdrop.surface.close()
-	detailBackdrop.surface = nil
+	disposeDetailArt()
 }

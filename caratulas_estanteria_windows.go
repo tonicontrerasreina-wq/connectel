@@ -21,13 +21,15 @@ import (
 type shelfArt struct {
 	Portrait string    `json:"portrait,omitempty"`
 	Wide     string    `json:"wide,omitempty"`
-	Hero     string    `json:"hero,omitempty"` // Panoramic artwork without a logo.
+	Hero     string    `json:"hero,omitempty"`  // Panoramic artwork without a logo.
+	Large    string    `json:"large,omitempty"` // The same one at double size.
+	Logo     string    `json:"logo,omitempty"`  // Transparent title.
 	Version  int       `json:"version,omitempty"`
 	Checked  time.Time `json:"checked"`
 }
 
 // Raised when a new picture is added, so saved entries are looked up again.
-const shelfArtVersion = 2
+const shelfArtVersion = 3
 
 var shelfArtwork = struct {
 	sync.Mutex
@@ -115,7 +117,15 @@ func findShelfArt(key, name, appID string) {
 	}
 }
 
+// Titles that the store search no longer returns, or returns with another name.
+var hiddenStoreIDs = map[string]string{
+	"rocketleague": "252950", "fallguys": "1097150", "hitman3": "1659040",
+}
+
 func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
+	if appID == "" {
+		appID = hiddenStoreIDs[strings.ReplaceAll(normalizedGameTitle(name), " ", "")]
+	}
 	if appID == "" {
 		data, err := catalogReadRetry(ctx, "https://store.steampowered.com/api/storesearch/?term="+url.QueryEscape(cleanGameTitle(name))+"&l=spanish&cc=es")
 		if err != nil {
@@ -158,6 +168,10 @@ func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
 	data, err := catalogReadRetry(ctx, "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="+url.QueryEscape(string(query)))
 	if err == nil {
 		if art := parseShelfAssets(data); art.Portrait != "" || art.Wide != "" {
+			logo := "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/" + appID + "/logo.png"
+			if _, missing := catalogRead(ctx, logo); missing == nil {
+				art.Logo = logo
+			}
 			return art, nil
 		}
 	}
@@ -195,7 +209,7 @@ func parseShelfAssets(data []byte) shelfArt {
 		}
 		return ""
 	}
-	return shelfArt{Portrait: pick("library_capsule", "library_capsule_2x"), Wide: pick("main_capsule_2x", "main_capsule"), Hero: pick("library_hero", "library_hero_2x")}
+	return shelfArt{Portrait: pick("library_capsule", "library_capsule_2x"), Wide: pick("main_capsule_2x", "main_capsule"), Hero: pick("library_hero", "library_hero_2x"), Large: pick("library_hero_2x")}
 }
 
 // ---- Framing --------------------------------------------------------------
