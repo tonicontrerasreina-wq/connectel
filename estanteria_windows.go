@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"sort"
 	"syscall"
@@ -11,7 +12,7 @@ import (
 	"unsafe"
 )
 
-// The shelf shows the games closest to being played as book spines. One of
+// The shelf shows games that are not on this PC yet as book spines. One of
 // them is open and carries the same actions as its library card.
 
 const (
@@ -217,7 +218,44 @@ func showsShelf(filter, query string, games int) bool {
 	return !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
 }
 
-// shelfGames puts the last played games first, then the installed ones.
+// discoverable tells whether a game can be obtained but is not on this PC yet.
+// Titles in moving are being downloaded or have just been.
+func discoverable(card cachedCardActions, moving map[string]bool) bool {
+	g := card.game
+	if g.Installing || g.LocalPlay != "" || len(card.installed) > 0 || len(card.installing) > 0 || groupedGameInstalled(g) {
+		return false
+	}
+	available := false
+	for _, variant := range append([]gameFolder{card.telegram}, g.Variants...) {
+		if variant.Source != "telegram" {
+			if variant.Installing {
+				return false
+			}
+			available = available || variant.Installed != nil
+			continue
+		}
+		if localFiles(variant) != (localGameFiles{}) || moving[normalizedGameTitle(variant.Name)] {
+			return false
+		}
+		available = available || variant.FileCount > 0
+	}
+	return available
+}
+
+func titlesOnTheirWay() map[string]bool {
+	moving := map[string]bool{}
+	ns.RLock()
+	defer ns.RUnlock()
+	for _, job := range ns.Jobs {
+		if job.Game != "" && job.Status != "error" && job.Status != "cancelled" {
+			moving[normalizedGameTitle(job.Game)] = true
+		}
+	}
+	return moving
+}
+
+// shelfGames are the ones to discover: not on this PC, never played first, one
+// of each platform in turn. The choice changes every day.
 func shelfGames(view []cachedCardActions) []cachedCardActions {
 	if len(view) == 0 {
 		return nil
@@ -225,26 +263,44 @@ func shelfGames(view []cachedCardActions) []cachedCardActions {
 	if shelf.source == &view[0] && shelf.length == len(view) && time.Since(shelf.sorted) < 5*time.Second {
 		return shelf.ordered
 	}
+	ordered := discoverGames(view, titlesOnTheirWay(), time.Now())
+	shelf.source, shelf.length, shelf.ordered, shelf.sorted = &view[0], len(view), ordered, time.Now()
+	return ordered
+}
+
+func discoverGames(view []cachedCardActions, moving map[string]bool, now time.Time) []cachedCardActions {
 	type ranked struct {
 		card   cachedCardActions
-		played int64
-		ready  bool
+		played bool
+		turn   int // Position among the games of its platform.
+		order  uint32
 	}
-	items := make([]ranked, len(view))
-	for i, card := range view {
-		items[i] = ranked{card, groupedGameLastPlayed(card.game), groupedGameInstalled(card.game)}
+	var items []ranked
+	day := now.Format("2006-01-02")
+	for _, card := range view {
+		if discoverable(card, moving) {
+			hash := fnv.New32a()
+			hash.Write([]byte(day + catalogKey(card.game.gameFolder)))
+			items = append(items, ranked{card: card, played: groupedGameLastPlayed(card.game) > 0, order: hash.Sum32()})
+		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].played != items[j].played {
-			return items[i].played > items[j].played
+			return !items[i].played
 		}
-		return items[i].ready && !items[j].ready
+		return items[i].order < items[j].order
 	})
+	turns := map[string]int{}
+	for i := range items {
+		source := items[i].card.game.Source
+		items[i].turn = turns[source]
+		turns[source]++
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].turn < items[j].turn })
 	ordered := make([]cachedCardActions, 0, 24)
 	for _, item := range items[:min(24, len(items))] {
 		ordered = append(ordered, item.card)
 	}
-	shelf.source, shelf.length, shelf.ordered, shelf.sorted = &view[0], len(view), ordered, time.Now()
 	return ordered
 }
 
@@ -523,7 +579,7 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 		status = shelfStatus(card)
 	}
 	settled := level == 0 || level == 1
-	// Store capsules always include the game's own logo; no second title.
+	// Store capsules include the game's own logo; no second large title.
 	branded := target != "" && target == gameShelfArt(card.game).Wide
 	sign := fmt.Sprint(w, openWidth, version, bitmapVersion(spine), clean, level, title, status, rows, card.game.Source, len(card.game.Variants))
 	entry, found := shelf.books[key]
@@ -555,6 +611,10 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 				}
 				drawProviderIcon(s.dc, rect{x, bottom - 26, x + 20, bottom - 6}, variant.Source)
 				x += 27
+			}
+			if branded {
+				// The shade under the buttons may cover a logo set at the bottom.
+				status = title + " · " + status
 			}
 			text(s.dc, status, rect{x + 3, bottom - 28, int32(w - 16), bottom - 4}, fontBody, rgb(213, 220, 242), dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			if !branded {

@@ -2849,7 +2849,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			view := prepareLibraryView(foldersCopy, query, currentFilter, true)
 			rows := (len(view) + cols - 1) / cols
 			shelfH := 0
-			if showsShelf(currentFilter, query, len(view)) {
+			if showsShelf(currentFilter, query, len(shelfGames(view))) {
 				shelfH = shelfBlock
 			}
 			contentH := rows*(cardH+gap) + 12 + shelfH
