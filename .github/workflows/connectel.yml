@@ -20,7 +20,8 @@ jobs:
           git remote add origin https://github.com/${{ github.repository }}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref }}
+          # Empty on a push: checkout then takes the pushed commit, not the branch tip.
+          ref: ${{ github.head_ref }}
           clean: false
       - uses: actions/setup-go@v5
         with:
@@ -49,7 +50,8 @@ jobs:
           git remote add origin https://github.com/${{ github.repository }}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref || github.ref }}
+          # Empty on a push: checkout then takes the pushed commit, not the branch tip.
+          ref: ${{ github.head_ref }}
           clean: false
       - uses: actions/setup-go@v5
         with:
