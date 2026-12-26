@@ -138,7 +138,7 @@ func prepareLibraryView(folders []gameFolder, query, filter string, published bo
 			count += len(entry.installing)
 			g.MultiActions = count > 3
 			if count > 0 {
-				g.ActionRows = (count + min(3, count) - 1) / min(3, count)
+				g.ActionRows = 1 // The rest of the options are in the card menu.
 			}
 		}
 		g.HasInstall = tg.Source == "telegram" && (len(entry.installs) > 0 || len(entry.installed) > 0 || g.LocalPlay != "")

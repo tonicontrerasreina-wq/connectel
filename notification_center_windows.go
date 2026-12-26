@@ -50,9 +50,19 @@ var notificationClearBounds rect
 type notificationHit struct { bounds rect; entryID, jobID, action string }
 var notificationHits []notificationHit
 
+// notificationBellRect places the bell with the other header buttons, where it
+// never covers a game.
+func notificationBellRect(w int) rect {
+	right := int32(w - 24)
+	if detailGame == nil && telegramView == "" {
+		right -= 104 // Theme and settings.
+	}
+	return rect{right - 44, 22, right, 60}
+}
+
 func notificationPanelRect(w, h int) rect {
 	width := int32(min(410, w-32))
-	return rect{int32(w)-width-19, int32(max(20,h-660)), int32(w-19), int32(h-79)}
+	return rect{int32(w)-width-19, 70, int32(w-19), int32(max(180,min(h-20,650)))}
 }
 
 func notificationCoversPoint(x, y int) bool {
@@ -235,6 +245,14 @@ func notificationEntryGame(entry notificationEntry) (gameFolder, bool) {
 	return notificationGame(entry.Source, entry.SourceID, strings.SplitN(entry.Detail, " · ", 2)[0])
 }
 
+// Launchers can report internal names; notifications show the readable one.
+func notificationDetail(entry notificationEntry) string {
+	if entry.Game != "" || entry.Source == "" {
+		return entry.Detail
+	}
+	return gameDisplayName(gameFolder{Name: entry.Detail, Source: entry.Source, SourceID: entry.SourceID})
+}
+
 func openNotificationEntry(entry notificationEntry) bool {
 	game, ok := notificationEntryGame(entry)
 	if !ok { return false }
@@ -244,7 +262,7 @@ func openNotificationEntry(entry notificationEntry) bool {
 }
 
 func drawNotificationCenter(hdc uintptr, w, h int) {
-	notificationBellBounds = rect{int32(w - 67), int32(h - 69), int32(w - 19), int32(h - 21)}
+	notificationBellBounds = notificationBellRect(w)
 	notificationPanelBounds = rect{}
 	notificationPopupBounds = rect{}
 	notificationClearBounds = rect{}
@@ -258,13 +276,16 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 	notificationCenter.Unlock()
 	jobs := activeNotificationJobs()
 	bell := notificationBellBounds
-	drawGlassPanel(hdc, bell, 14, 1)
-	strokeRound(hdc, bell, cLine, 1, 14)
+	if detailGame != nil {
+		drawGlassPanel(hdc, bell, 18, 1) // Readable over any picture.
+	} else if notificationPanelOpen || inRect(int(glassMouse.X), int(glassMouse.Y), bell) {
+		roundFill(hdc, bell, cPanel2, 18)
+	}
 	drawNotificationBell(hdc, bell)
 	unread := 0
 	for _, entry := range entries { if !entry.Read { unread++ } }
 	if unread > 0 || len(jobs) > 0 {
-		roundFill(hdc, rect{bell.Right - 15, bell.Top + 3, bell.Right - 5, bell.Top + 13}, cSignal, 5)
+		roundFill(hdc, rect{bell.Right - 17, bell.Top + 5, bell.Right - 7, bell.Top + 15}, cSignal, 10)
 	}
 	if notificationPanelOpen {
 		panel := notificationPanelRect(w, h)
@@ -297,12 +318,12 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 				if job.Status == "extracting" { status = "Descomprimiendo" }
 				game, _ := downloadGame(job)
 				left := card.Left+137
-				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Source,10)
+				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Name,game.Source,10)
 				text(hdc,status,rect{left,y+7,card.Right-90,y+27},fontBody,cText,dtLeft|dtVCenter|dtSingleLine)
 				text(hdc,fmt.Sprintf("%d%%",job.Percent),rect{card.Right-78,y+7,card.Right-12,y+27},fontSmall,cMuted,dtRight|dtVCenter|dtSingleLine)
 				text(hdc,downloadTitle(job),rect{left,y+29,card.Right-12,y+50},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 				bar := rect{left,y+62,card.Right-80,y+70}
-				drawDownloadBar(hdc,bar,downloadPercent(job))
+				drawDownloadBar(hdc,bar,downloadPercent(job),coverAccent(downloadCover(game,118,67,false)))
 				pause := rect{card.Right-70,y+51,card.Right-40,y+80}
 				cancel := rect{card.Right-38,y+51,card.Right-8,y+80}
 				pauseLabel := "Ⅱ"; if job.Status == "paused" { pauseLabel = "▶" }
@@ -314,28 +335,28 @@ func drawNotificationCenter(hdc uintptr, w, h int) {
 			entry := entries[len(entries)-1-(index-len(jobs))]
 			left := card.Left+13
 			if game, ok := notificationEntryGame(entry); ok {
-				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Source,10)
+				drawDownloadCover(hdc,rect{card.Left+9,y+10,card.Left+127,y+77},downloadCover(game,118,67,false),game.Name,game.Source,10)
 				left = card.Left+137
 			}
 			text(hdc,entry.Title,rect{left,y+9,card.Right-12,y+31},fontBody,cText,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			text(hdc,entry.Detail,rect{left,y+34,card.Right-12,y+57},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			text(hdc,notificationDetail(entry),rect{left,y+34,card.Right-12,y+57},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			text(hdc,entry.Created.Local().Format("02/01 15:04"),rect{left,y+59,card.Right-12,y+79},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine)
 			notificationHits = append(notificationHits,notificationHit{bounds:card,entryID:entry.ID,action:"open"})
 		}
 	} else if len(entries) > 0 && time.Now().Before(popupUntil) {
 		entry := entries[len(entries)-1]
-		popupTop := int32(h-157)
+		popupTop := int32(70)
 		popup := rect{int32(max(16,w-429)),popupTop,int32(w-19),popupTop+77}
 		notificationPopupBounds = popup
 		roundFill(hdc,popup,cPanel,16)
 		strokeRound(hdc,popup,cAccent2,1,16)
 		left := popup.Left+15
 		if game, ok := notificationEntryGame(entry); ok {
-			drawDownloadCover(hdc,rect{popup.Left+10,popup.Top+9,popup.Left+128,popup.Bottom-9},downloadCover(game,118,59,false),game.Source,10)
+			drawDownloadCover(hdc,rect{popup.Left+10,popup.Top+9,popup.Left+128,popup.Bottom-9},downloadCover(game,118,59,false),game.Name,game.Source,10)
 			left = popup.Left+140
 		}
 		text(hdc,entry.Title,rect{left,popup.Top+10,popup.Right-15,popup.Top+36},fontCard,cText,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		text(hdc,entry.Detail,rect{left,popup.Top+39,popup.Right-15,popup.Bottom-8},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		text(hdc,notificationDetail(entry),rect{left,popup.Top+39,popup.Right-15,popup.Bottom-8},fontSmall,cMuted,dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	}
 }
 

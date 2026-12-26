@@ -21,8 +21,13 @@ import (
 type shelfArt struct {
 	Portrait string    `json:"portrait,omitempty"`
 	Wide     string    `json:"wide,omitempty"`
+	Hero     string    `json:"hero,omitempty"` // Panoramic artwork without a logo.
+	Version  int       `json:"version,omitempty"`
 	Checked  time.Time `json:"checked"`
 }
+
+// Raised when a new picture is added, so saved entries are looked up again.
+const shelfArtVersion = 2
 
 var shelfArtwork = struct {
 	sync.Mutex
@@ -39,6 +44,9 @@ func shelfArtPath() string {
 }
 
 func (a shelfArt) fresh(now time.Time) bool {
+	if a.Version != shelfArtVersion {
+		return false
+	}
 	if a.Portrait == "" {
 		return now.Sub(a.Checked) < 24*time.Hour
 	}
@@ -95,7 +103,7 @@ func findShelfArt(key, name, appID string) {
 	if err != nil {
 		s.retry[key] = time.Now().Add(5 * time.Minute)
 	} else {
-		found.Checked = time.Now()
+		found.Checked, found.Version = time.Now(), shelfArtVersion
 		s.games[key] = found
 		if raw, err := json.Marshal(s.games); err == nil {
 			_ = writeArtworkCache(shelfArtPath(), raw)
@@ -158,7 +166,7 @@ func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
 	if _, probe := catalogRead(ctx, base+"library_600x900.jpg"); probe != nil {
 		return shelfArt{}, err
 	}
-	return shelfArt{Portrait: base + "library_600x900.jpg", Wide: base + "capsule_616x353.jpg"}, nil
+	return shelfArt{Portrait: base + "library_600x900.jpg", Wide: base + "capsule_616x353.jpg", Hero: base + "library_hero.jpg"}, nil
 }
 
 func parseShelfAssets(data []byte) shelfArt {
@@ -187,7 +195,7 @@ func parseShelfAssets(data []byte) shelfArt {
 		}
 		return ""
 	}
-	return shelfArt{Portrait: pick("library_capsule", "library_capsule_2x"), Wide: pick("main_capsule_2x", "main_capsule")}
+	return shelfArt{Portrait: pick("library_capsule", "library_capsule_2x"), Wide: pick("main_capsule_2x", "main_capsule"), Hero: pick("library_hero", "library_hero_2x")}
 }
 
 // ---- Framing --------------------------------------------------------------

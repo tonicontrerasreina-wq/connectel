@@ -301,10 +301,7 @@ func shelfCoverSurface(key string, game groupedFolder, w int) (*glassSurface, ui
 	all := rect{0, 0, int32(w), shelfHeight}
 	fill(s.dc, all, cPanel2)
 	if !drawArtwork(s.dc, all, target, false) {
-		// No picture yet: a quiet panel with the platform icon.
-		glassBlend(s.dc, all, shadeTile("left"), 255)
-		c := int32(w / 2)
-		drawProviderIcon(s.dc, rect{c - 24, 120, c + 24, 168}, game.Source)
+		drawPlaceholderCover(s.dc, all, game.Name, game.Source, false)
 	}
 	if shelf.covers == nil {
 		shelf.covers = map[string]shelfCover{}
@@ -383,15 +380,24 @@ func shelfStatus(card cachedCardActions) string {
 	return "En tu biblioteca"
 }
 
-// spineArtwork prefers box art; without it, the sharpest landscape cover.
-func spineArtwork(game groupedFolder) *gameBitmap {
+// spineArtwork prefers the panoramic artwork, which carries no logo under the
+// title. Without it, the box art or the sharpest landscape cover.
+func spineArtwork(game groupedFolder) (bmp *gameBitmap, clean bool) {
 	art := gameShelfArt(game)
-	if art.Portrait != "" {
-		if bmp := getArtwork(art.Portrait); bmp != nil {
-			return bmp
+	if art.Hero != "" {
+		if bmp := spineHero(art.Hero); bmp != nil {
+			return bmp, true
+		}
+		if !artworkFailed(art.Hero) {
+			return nil, true // On its way.
 		}
 	}
-	return getArtwork(groupedCardCover(game, 540, shelfHeight))
+	if art.Portrait != "" {
+		if bmp := getArtwork(art.Portrait); bmp != nil {
+			return bmp, false
+		}
+	}
+	return getArtwork(groupedCardCover(game, 540, shelfHeight)), false
 }
 
 // fadeTop makes the first rows gradually transparent (premultiplied alpha).
@@ -410,32 +416,46 @@ func fadeTop(pixels []byte, w, h, rows int) {
 	}
 }
 
-func drawSpineArtwork(hdc uintptr, w int, game groupedFolder, bmp *gameBitmap) {
+// spineBand is the solid strip that keeps the title away from cover logos.
+const spineBand = 38
+
+func drawSpineArtwork(hdc uintptr, w int, game groupedFolder, bmp *gameBitmap, clean bool) {
 	all := rect{0, 0, int32(w), shelfHeight}
-	fill(hdc, all, cPanel2)
-	c := int32(w / 2)
-	switch {
-	case bmp == nil:
-		drawProviderIcon(hdc, rect{c - 20, 140, c + 20, 180}, game.Source)
-	case bmp.width <= bmp.height:
-		drawFocusedArtwork(hdc, all, bmp)
-	default:
-		// A landscape cover would show only a sliver. Blur it behind and set
-		// its most recognisable part, sharp, like the label of a book.
-		if bmp.frosted != nil {
-			drawFocusedArtwork(hdc, all, bmp.frosted)
-		}
-		h := w * 17 / 10
-		label := makeGlassSurface(w, h, nil)
-		if label == nil {
-			return
-		}
-		defer label.close()
-		drawFocusedArtwork(label.dc, rect{0, 0, int32(w), int32(h)}, bmp)
-		pGdiFlush.Call()
-		fadeTop(unsafe.Slice((*byte)(unsafe.Pointer(label.bits)), w*h*4), w, h, h/3)
-		glassBlend(hdc, rect{0, int32(shelfHeight - h), int32(w), shelfHeight}, label, 255)
+	if bmp == nil {
+		drawPlaceholderCover(hdc, all, game.Name, game.Source, false)
+	} else if clean {
+		drawSpineLabel(hdc, all, bmp, spineHeroHeight)
 	}
+	if bmp == nil || clean {
+		glassBlend(hdc, all, shadeTile("edge"), 255)
+		glassBlend(hdc, all, shadeTile("foot"), 255)
+		return
+	}
+	fill(hdc, all, glassMix(rgb(8, 10, 18), artworkAccent(bmp), 0.3))
+	picture := rect{spineBand, 0, int32(w), shelfHeight}
+	if bmp.width <= bmp.height {
+		drawFocusedArtwork(hdc, picture, bmp)
+		return
+	}
+	drawSpineLabel(hdc, picture, bmp, (w-spineBand)*17/10)
+}
+
+// drawSpineLabel sets the most recognisable part of a landscape picture, sharp,
+// at the bottom of the spine and lets it melt into its own blurred colours.
+func drawSpineLabel(hdc uintptr, r rect, bmp *gameBitmap, height int) {
+	if bmp.frosted != nil {
+		drawFocusedArtwork(hdc, r, bmp.frosted)
+	}
+	w := int(r.Right - r.Left)
+	label := makeGlassSurface(w, height, nil)
+	if label == nil {
+		return
+	}
+	defer label.close()
+	drawFocusedArtwork(label.dc, rect{0, 0, int32(w), int32(height)}, bmp)
+	pGdiFlush.Call()
+	fadeTop(unsafe.Slice((*byte)(unsafe.Pointer(label.bits)), w*height*4), w, height, height/3)
+	glassBlend(hdc, rect{r.Left, r.Bottom - int32(height), r.Right, r.Bottom}, label, 255)
 }
 
 func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, openWidth int) string {
@@ -453,8 +473,9 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 		}
 	}
 	var spine *gameBitmap
+	clean := false
 	if level < 1 {
-		spine = spineArtwork(card.game)
+		spine, clean = spineArtwork(card.game)
 	}
 	title, status := gameDisplayName(card.game.gameFolder), ""
 	rows := max(1, card.game.ActionRows)
@@ -464,7 +485,7 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 	settled := level == 0 || level == 1
 	// Store capsules always include the game's own logo; no second title.
 	branded := target != "" && target == gameShelfArt(card.game).Wide
-	sign := fmt.Sprint(w, openWidth, version, bitmapVersion(spine), level, title, status, rows, card.game.Source, len(card.game.Variants))
+	sign := fmt.Sprint(w, openWidth, version, bitmapVersion(spine), clean, level, title, status, rows, card.game.Source, len(card.game.Variants))
 	entry, found := shelf.books[key]
 	if !found || entry.sign != sign {
 		s := makeGlassSurface(w, shelfHeight, nil)
@@ -473,11 +494,9 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 		}
 		all := rect{0, 0, int32(w), shelfHeight}
 		if level < 0.5 {
-			drawSpineArtwork(s.dc, w, card.game, spine)
-			glassBlend(s.dc, all, shadeTile("edge"), 255)
-			glassBlend(s.dc, all, shadeTile("foot"), 255)
-			spineText(s.dc, title, 8, 16, shelfHeight-76)
-			drawProviderIcon(s.dc, rect{8, shelfHeight - 38, 34, shelfHeight - 12}, card.game.Source)
+			drawSpineArtwork(s.dc, w, card.game, spine, clean)
+			spineText(s.dc, title, 9, 16, shelfHeight-76)
+			drawProviderIcon(s.dc, rect{7, shelfHeight - 38, 31, shelfHeight - 14}, card.game.Source)
 		} else {
 			pBitBlt.Call(s.dc, 0, 0, uintptr(w), shelfHeight, cover.dc, uintptr(max(0, (openWidth-w)/2)), 0, srccopy)
 			shade := "open"
@@ -645,6 +664,14 @@ func handleShelfAction(hit hitRect, dbl bool) bool {
 		if game, ok := downloadGame(downloadJob{Game: hit.Text}); ok {
 			openGameDetails(game)
 		}
+	case "downloads_browse":
+		scrollAnimating = false
+		ns.Lock()
+		ns.Filter, ns.Query, ns.ScrollY = "telegram", "", 0
+		ns.Unlock()
+		setWindowText(searchHWND, "")
+		layoutControls(mainHWND)
+		pInvalidateRect.Call(mainHWND, 0, 0)
 	case "job_folder":
 		if !dbl {
 			go actionPost("/api/open-folder", map[string]any{"game": hit.Text}, "Carpeta abierta")

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type gameMetadata struct {
@@ -101,7 +102,28 @@ func gameDisplayName(g gameFolder) string {
 			return name
 		}
 	}
-	return g.Name
+	return readableTitle(g)
+}
+
+// Some launchers only report an internal name such as "rocketleague".
+var internalTitles = map[string]string{
+	"rocketleague": "Rocket League", "fallguys": "Fall Guys", "deadbydaylight": "Dead by Daylight", "genshinimpact": "Genshin Impact",
+	"thesims4": "The Sims 4", "satisfactory": "Satisfactory", "eldenring": "Elden Ring", "cyberpunk2077": "Cyberpunk 2077", "grandtheftautov": "Grand Theft Auto V",
+}
+
+func readableTitle(g gameFolder) string {
+	name := g.Name
+	if name == "" || name != strings.ToLower(name) || strings.ContainsAny(name, " -_") {
+		return name
+	}
+	if title := internalTitles[name]; title != "" {
+		return title
+	}
+	if m, ok := cachedGameMetadata(g); ok && m.Title != name && normalizedGameTitle(m.Title) == normalizedGameTitle(name) {
+		return m.Title
+	}
+	first, size := utf8.DecodeRuneInString(name)
+	return string(unicode.ToUpper(first)) + name[size:]
 }
 
 var titleAccents = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n")

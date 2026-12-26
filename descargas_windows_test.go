@@ -46,7 +46,7 @@ func fakeCover(t *testing.T, game gameFolder, url string, c color.RGBA) {
 	catalogState.Unlock()
 	shelfArtwork.Lock()
 	shelfArtwork.once.Do(func() {})
-	shelfArtwork.games[normalizedGameTitle(game.Name)] = shelfArt{Portrait: url, Checked: time.Now()}
+	shelfArtwork.games[normalizedGameTitle(game.Name)] = shelfArt{Portrait: url, Version: shelfArtVersion, Checked: time.Now()}
 	shelfArtwork.Unlock()
 	t.Cleanup(func() {
 		artwork.Lock()

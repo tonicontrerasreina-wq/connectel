@@ -2,13 +2,24 @@
 
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestShelfAssets(t *testing.T) {
-	art := parseShelfAssets([]byte(`{"response":{"store_items":[{"appid":1,"assets":{"asset_url_format":"steam/apps/1/${FILENAME}?t=9","main_capsule":"a/capsule_616x353.jpg","library_capsule":"b/library_capsule.jpg","community_icon":"x"}}]}}`))
+	art := parseShelfAssets([]byte(`{"response":{"store_items":[{"appid":1,"assets":{"asset_url_format":"steam/apps/1/${FILENAME}?t=9","main_capsule":"a/capsule_616x353.jpg","library_capsule":"b/library_capsule.jpg","library_hero":"c/library_hero.jpg","community_icon":"x"}}]}}`))
 	const base = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/"
 	if art.Portrait != base+"b/library_capsule.jpg?t=9" || art.Wide != base+"a/capsule_616x353.jpg?t=9" {
 		t.Fatalf("%+v", art)
+	}
+	if !strings.Contains(art.Hero, "/c/library_hero.jpg") {
+		t.Fatalf("panoramic artwork not found: %+v", art)
+	}
+	now := time.Now()
+	if (shelfArt{Portrait: "p", Checked: now}).fresh(now) || !(shelfArt{Portrait: "p", Version: shelfArtVersion, Checked: now}).fresh(now) {
+		t.Fatal("entries saved before the panoramic artwork must be looked up again")
 	}
 	if got := parseShelfAssets([]byte(`{}`)); got.Portrait != "" || got.Wide != "" {
 		t.Fatal(got)

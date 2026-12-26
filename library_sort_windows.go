@@ -154,7 +154,8 @@ var sortMenuAnchor, sortMenuBounds, sortMenuFullBounds rect
 var sortMenuHits []hitRect
 
 func sortMenuCoversPointer() bool {
-	return sortMenuOpen && inRect(int(glassMouse.X), int(glassMouse.Y), sortMenuFullBounds)
+	return sortMenuOpen && inRect(int(glassMouse.X), int(glassMouse.Y), sortMenuFullBounds) ||
+		cardMenu.open && inRect(int(glassMouse.X), int(glassMouse.Y), cardMenu.bounds)
 }
 
 var sortOrderHints = []string{

@@ -425,8 +425,7 @@ var (
 	fontBody          uintptr
 	fontSmall         uintptr
 	fontCard          uintptr
-	fontCardHi       uintptr
-	fontSmallHi      uintptr
+	fontCardSmall    uintptr
 	editBrush         uintptr
 	searchBrush       uintptr
 	sidebarHits       []hitRect
@@ -918,10 +917,9 @@ func runNativeWindow() error {
 	face := utf16("Segoe UI Variable Text")
 	createDisplayFonts()
 	fontCard, _, _ = pCreateFontW.Call(^uintptr(17-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
-	fontCardHi, _, _ = pCreateFontW.Call(^uintptr(34-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
+	fontCardSmall, _, _ = pCreateFontW.Call(^uintptr(15-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontBody, _, _ = pCreateFontW.Call(^uintptr(15-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	fontSmall, _, _ = pCreateFontW.Call(^uintptr(13-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
-	fontSmallHi, _, _ = pCreateFontW.Call(^uintptr(26-1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(face)))
 	editBrush, _, _ = pCreateSolidBrush.Call(cPanel2)
 	searchBrush, _, _ = pCreateSolidBrush.Call(cSearch)
 
@@ -963,6 +961,10 @@ func runNativeWindow() error {
 				pInvalidateRect.Call(hwnd, 0, 0)
 				continue
 			}
+			if cardMenu.open {
+				closeCardMenu()
+				continue
+			}
 			if detailGame != nil {
 				closeGameDetails()
 				continue
@@ -982,7 +984,7 @@ func runNativeWindow() error {
 	close(uiStop)
 	disposeShelf()
 	disposeGlass()
-	for _, h := range []uintptr{fontTitle, fontHero, fontBig, fontSpine, fontCard, fontCardHi, fontBody, fontSmall, fontSmallHi, editBrush, searchBrush} {
+	for _, h := range []uintptr{fontTitle, fontHero, fontBig, fontSpine, fontCard, fontCardSmall, fontBody, fontSmall, editBrush, searchBrush} {
 		if h != 0 {
 			pDeleteObject.Call(h)
 		}
@@ -1098,6 +1100,7 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		if sortMenuOpen {
 			return 0
 		}
+		closeCardMenu()
 		delta := int(int16((wparam >> 16) & 0xffff))
 		if delta == 0 {
 			return 0
@@ -1327,7 +1330,7 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		hdc, _, _ := pBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if hdc != 0 {
 			if downloadBar.bounds != (rect{}) && ps.RcPaint == downloadBar.bounds {
-				drawDownloadBar(hdc, ps.RcPaint, downloadBar.value(time.Now()))
+				drawDownloadBar(hdc, ps.RcPaint, downloadBar.value(time.Now()), cAccent)
 			} else {
 				drawWindow(hwnd, hdc, ps.RcPaint)
 			}
@@ -1785,11 +1788,74 @@ func requestQR(userInitiated bool) {
 	}()
 }
 
+// runProviderHit starts, installs or uninstalls a game through its launcher.
+func runProviderHit(hit hitRect) {
+	if hit.Key == "minecraft" && hit.Action == "java_play" {
+		if javaProfile.ID != "" || selectJavaProfile(hit.R) {
+			go startJavaProfile(javaProfile)
+		}
+		return
+	}
+	if hit.Key == "minecraft" && hit.Action == "java_profiles" {
+		selectJavaProfile(hit.R)
+		return
+	}
+	if hit.Action == "install" && chooseInstallPlatform(hit.Text, hit.R) {
+		return
+	}
+	if hit.Action == "uninstall" {
+		msg := fmt.Sprintf("¿Quieres abrir las opciones para desinstalar %s?", hit.Text)
+		ret, _, _ := pMessageBoxW.Call(mainHWND, uintptr(unsafe.Pointer(utf16(msg))), uintptr(unsafe.Pointer(utf16("Confirmar desinstalación"))), 0x00000004|0x00000030|0x00000100)
+		if ret != 6 {
+			return
+		}
+	}
+	go providerActionPost(hit.Key, hit.SourceID, hit.LauncherID, hit.Text, hit.Action)
+}
+
+// runQuickHit runs the actions of Telegram games and of the card menu.
+func runQuickHit(h hitRect) {
+	if h.Key == "download_game_quick" {
+		quickDownloadGame(h.Text)
+	} else if h.Key == "download_file_quick" {
+		quickDownloadFile(h.ID)
+	} else if h.Key == "card_menu" {
+		openCardMenu(int(h.ID), h.R)
+	} else if h.Key == "local_play_quick" {
+		ns.RLock()
+		var game gameFolder
+		for _, candidate := range ns.Folders {
+			if candidate.Source == "telegram" && candidate.Name == h.Text {
+				game = candidate
+				break
+			}
+		}
+		ns.RUnlock()
+		if game.Name != "" && playLocalGame(game, h.R, false) {
+			recordGamePlayed(game.Name)
+			closeAfterGameLaunch()
+		}
+	} else if h.Key == "local_uninstall_quick" {
+		ns.RLock()
+		var game gameFolder
+		for _, candidate := range ns.Folders {
+			if candidate.Source == "telegram" && candidate.Name == h.Text {
+				game = candidate
+				break
+			}
+		}
+		ns.RUnlock()
+		if game.Name != "" {
+			uninstallLocalGame(game)
+		}
+	}
+}
+
 func handleClick(x, y int, dbl bool) {
 	if handleNotificationClick(x, y) {
 		return
 	}
-	if handleLibrarySortMenuClick(x, y) {
+	if handleLibrarySortMenuClick(x, y) || handleCardMenuClick(x, y, dbl) {
 		return
 	}
 	if downloadPauseHit.job != "" && inRect(x, y, downloadPauseHit.bounds) {
@@ -1823,72 +1889,18 @@ func handleClick(x, y int, dbl bool) {
 		return
 	}
 	for _, hit := range providerHits {
-		if !inRect(x, y, hit.R) {
-			continue
-		}
-		if dbl {
-			return
-		}
-		if hit.Key == "minecraft" && hit.Action == "java_play" {
-			if javaProfile.ID != "" || selectJavaProfile(hit.R) {
-				go startJavaProfile(javaProfile)
+		if inRect(x, y, hit.R) {
+			if !dbl {
+				runProviderHit(hit)
 			}
 			return
 		}
-		if hit.Key == "minecraft" && hit.Action == "java_profiles" {
-			selectJavaProfile(hit.R)
-			return
-		}
-		if hit.Action == "install" && chooseInstallPlatform(hit.Text, hit.R) {
-			return
-		}
-		if hit.Action == "uninstall" {
-			msg := fmt.Sprintf("¿Quieres abrir las opciones para desinstalar %s?", hit.Text)
-			ret, _, _ := pMessageBoxW.Call(mainHWND, uintptr(unsafe.Pointer(utf16(msg))), uintptr(unsafe.Pointer(utf16("Confirmar desinstalación"))), 0x00000004|0x00000030|0x00000100)
-			if ret != 6 {
-				return
-			}
-		}
-		go providerActionPost(hit.Key, hit.SourceID, hit.LauncherID, hit.Text, hit.Action)
-		return
 	}
 	// Explicit download buttons take priority over their parent game/file cards.
 	for _, h := range quickDownloadHits {
 		if inRect(x, y, h.R) {
-			if dbl {
-				return
-			}
-			if h.Key == "download_game_quick" {
-				quickDownloadGame(h.Text)
-			} else if h.Key == "download_file_quick" {
-				quickDownloadFile(h.ID)
-			} else if h.Key == "local_play_quick" {
-				ns.RLock()
-				var game gameFolder
-				for _, candidate := range ns.Folders {
-					if candidate.Source == "telegram" && candidate.Name == h.Text {
-						game = candidate
-						break
-					}
-				}
-				ns.RUnlock()
-				if game.Name != "" && playLocalGame(game, h.R, false) {
-					recordGamePlayed(game.Name)
-					closeAfterGameLaunch()
-				}
-			} else if h.Key == "local_uninstall_quick" {
-				ns.RLock()
-				var game gameFolder
-				for _, candidate := range ns.Folders {
-					if candidate.Source == "telegram" && candidate.Name == h.Text {
-						game = candidate
-						break
-					}
-				}
-				ns.RUnlock()
-				if game.Name != "" {
-					uninstallLocalGame(game)
-				}
+			if !dbl {
+				runQuickHit(h)
 			}
 			return
 		}
@@ -2472,13 +2484,14 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	actionHits = nil
 	quickDownloadHits = nil
 	providerHits = nil
+	cardMenuChoices = nil
 	sidebarHits = nil
 	folderHits = nil
 	cardHits = nil
 	downloadNoticeHit = downloadControl{}
 	downloadNoticeSurface = rect{}
 	vaultScrollPage = 0
-	notificationBellBounds = rect{int32(w-67), int32(h-69), int32(w-19), int32(h-21)}
+	notificationBellBounds = notificationBellRect(w)
 	if notificationPanelOpen {
 		notificationPanelBounds = notificationPanelRect(w, h)
 	}
@@ -2506,6 +2519,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	}
 	drawVaultScrollbar(mem, w, h)
 	drawLibrarySortMenu(mem, w, h)
+	drawCardMenu(mem, w, h)
 	if downloadNoticeHit.job == "" {
 		downloadCancelHit = downloadControl{}
 		downloadPauseHit = downloadControl{}
@@ -2609,12 +2623,8 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			if currentFilter == c.key {
 				labelColor = cText
 			}
-			if c.key == "all" || c.key == "offers" {
-				icon := "▦"
-				if c.key == "offers" {
-					icon = "%"
-				}
-				text(hdc, icon, rect{27, int32(y), 49, int32(y + 42)}, fontCard, labelColor, dtCenter|dtVCenter|dtSingleLine)
+			if c.key == "all" {
+				drawIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, "grid", 18, labelColor)
 			} else {
 				drawProviderIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, c.key)
 			}
@@ -2623,9 +2633,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 				font = fontSmall
 			}
 			text(hdc, c.label, rect{54, int32(y), 166, int32(y + 42)}, font, labelColor, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			if c.key != "offers" {
-				text(hdc, strconv.Itoa(counts[c.key]), rect{145, int32(y), 182, int32(y + 42)}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
-			}
+			text(hdc, strconv.Itoa(counts[c.key]), rect{145, int32(y), 182, int32(y + 42)}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
 			sidebarHits = append(sidebarHits, hitRect{R: r, Key: c.key})
 			y += 48
 		}
@@ -2637,7 +2645,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		} else if glassHoverLevel(r) > 0 {
 			drawGlassPanel(hdc, r, 16, 0)
 		}
-		text(hdc, "↓", rect{27, r.Top, 49, r.Bottom}, fontCard, color, dtCenter|dtVCenter|dtSingleLine)
+		drawIcon(hdc, rect{28, r.Top, 48, r.Bottom}, "download", 18, color)
 		text(hdc, "Descargas", rect{54, r.Top, 160, r.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine)
 		if active := len(activeNotificationJobs()); active > 0 {
 			badge := rect{160, r.Top + 10, 184, r.Top + 32}
@@ -2731,7 +2739,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	{
 		searchWidth := max(260, min(420, w-610))
 		roundFill(hdc, rect{236, 74, int32(236 + searchWidth), 114}, cSearch, 18)
-		text(hdc, "⌕", rect{245, 74, 267, 113}, fontCard, cMuted, dtCenter|dtVCenter|dtSingleLine)
+		drawIcon(hdc, rect{245, 74, 267, 114}, "search", 16, cMuted)
 		if currentGame == "" {
 			sortLeft := int32(236 + searchWidth + 14)
 			sortRight := sortLeft + 306
@@ -2754,7 +2762,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 
 	xRight := drawVaultHeaderActions(hdc, w)
 	if currentGame == "" {
-		drawViewSwitch(hdc, w-24-96-16)
+		drawViewSwitch(hdc, w-24-148-16)
 	}
 	if currentGame != "" && len(itemsCopy) > 0 && selectedCount == 0 {
 		rGame := rect{int32(xRight - 170), 22, int32(xRight), 60}
@@ -2790,7 +2798,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	cardW = (availW - gap*(cols-1)) / cols
 	cardH := 150
 	if currentGame == "" {
-		cardH = 288
+		cardH = gameCardHeight
 	}
 	startX := sidebarW + 24
 	footer := h - 16
@@ -2908,42 +2916,6 @@ func visibleCardRect(r rect, top, bottom int) rect {
 	r.Top = int32(max(int(r.Top), top))
 	r.Bottom = int32(min(int(r.Bottom), bottom))
 	return r
-}
-
-func drawProviderActions(hdc uintptr, r rect, game gameFolder, top, bottom int) {
-	if game.Installing {
-		bounds := rect{r.Left + 14, r.Bottom - 46, r.Right - 14, r.Bottom - 12}
-		drawButton(hdc, bounds, installProgressLabel(game), false)
-		return
-	}
-	if game.Installed == nil {
-		return
-	}
-	buttons := []struct{ label, action string }{{"Instalar", "install"}}
-	if *game.Installed {
-		buttons = []struct{ label, action string }{{"Jugar", "play"}, {"Desinstalar", "uninstall"}}
-	}
-	if game.Source == "microsoft" {
-		buttons = buttons[:1]
-	}
-	if game.Source == "minecraft" && game.SourceID == "java" {
-		buttons = []struct{ label, action string }{{"Jugar", "java_play"}, {"Cambiar perfil", "java_profiles"}}
-	} else if game.Source == "minecraft" {
-		buttons = buttons[:1]
-	}
-	left, right := r.Left+14, r.Right-14
-	width := (right - left - int32(8*(len(buttons)-1))) / int32(len(buttons))
-	for i, button := range buttons {
-		bounds := rect{left, r.Bottom - 46, left + width, r.Bottom - 12}
-		if i == 0 {
-			drawGameActionButton(hdc, bounds, button.label)
-		} else {
-			drawButton(hdc, bounds, button.label, false)
-		}
-		providerHits = append(providerHits, hitRect{R: visibleCardRect(bounds, top, bottom),
-			Key: game.Source, Text: game.Name, SourceID: game.SourceID, LauncherID: game.LauncherID, Action: button.action})
-		left += width + 8
-	}
 }
 
 func installProgressLabel(game gameFolder) string {
@@ -3122,92 +3094,6 @@ func providerBadge(source string) string {
 	}
 }
 
-func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
-	drawGameFolderCardScaled(hdc, r, g, 1)
-}
-
-func drawGameFolderCardScaled(hdc uintptr, r rect, g groupedFolder, scale int32) {
-	baseWidth := int((r.Right - r.Left) / scale)
-	coverTarget := groupedCardCover(g, baseWidth-4, 138)
-	saved := glassClip(hdc, r, 24*scale)
-	drawFrostedArtwork(hdc, r, coverTarget)
-	drawGlassPanel(hdc, r, 24*scale, 0)
-	cover := rect{r.Left + 2*scale, r.Top + 2*scale, r.Right - 2*scale, r.Top + 140*scale}
-	if !drawRoundedArtworkMode(hdc, cover, coverTarget, false, coverCanFitWithoutCropping(coverTarget, int(cover.Right-cover.Left), int(cover.Bottom-cover.Top)), 22*scale) {
-		fill(hdc, cover, cPanel2)
-		font := fontCard
-		if scale > 1 {
-			font = fontCardHi
-		}
-		text(hdc, providerLabel(g.Source), cover, font, cMuted, dtCenter|dtVCenter|dtSingleLine)
-	}
-	pRestoreDC.Call(hdc, saved)
-	strokeRound(hdc, r, glassMix(cLine, cText, 0.12+glassHoverLevel(r)*0.25), int(scale), 24*scale)
-	base := g.gameFolder
-	r.Top += 140 * scale
-	cardFont, smallFont := fontCard, fontSmall
-	if scale > 1 {
-		cardFont, smallFont = fontCardHi, fontSmallHi
-	}
-	for i, variant := range g.Variants {
-		drawProviderIcon(hdc, rect{r.Left + (14+int32(i*34))*scale, r.Top + 14*scale, r.Left + (42+int32(i*34))*scale, r.Top + 42*scale}, variant.Source)
-	}
-	hasTelegram := false
-	telegramGame := base
-	for _, variant := range g.Variants {
-		if variant.Source == "telegram" {
-			hasTelegram = true
-			telegramGame = variant
-			break
-		}
-	}
-	titleLeft := r.Left + (14+int32(min(5, len(g.Variants))*34))*scale
-	titleRight := r.Right - 14*scale
-	baseTitleWidth := max(1, baseWidth-28-min(5, len(g.Variants))*34)
-	// Identical layout at both resolutions keeps line breaks fixed while the
-	// complete cached card is transformed as a single image.
-	title := wrapCardTitle(hdc, gameDisplayName(base), baseTitleWidth)
-	lines := min(3, strings.Count(title, "\n")+1)
-	titleTop, titleBottom := r.Top+10*scale, r.Top+70*scale
-	flags := uintptr(dtLeft | dtWordBreak | dtEndEllipsis)
-	if lines == 1 {
-		titleTop, titleBottom = r.Top+12*scale, r.Top+44*scale
-		flags = dtLeft | dtVCenter | dtSingleLine | dtEndEllipsis
-	} else if lines >= 3 {
-		titleTop = r.Top + 4*scale
-	}
-	text(hdc, title, rect{titleLeft, titleTop, titleRight, titleBottom}, cardFont, cText, flags)
-	if !hasTelegram {
-		status, color := "Comprobando…", cMuted
-		if g.Installing {
-			status = "Instalación en curso o incompleta"
-		} else if g.Installed != nil {
-			status = "Disponible"
-			if *g.Installed {
-				status, color = "Instalado", cAccent2
-			}
-		}
-		if base.Source == "minecraft" && base.SourceID == "java" && javaProfile.Name != "" {
-			status = javaProfile.Name
-		}
-		labels := make([]string, 0, len(g.Variants))
-		for _, variant := range g.Variants {
-			labels = append(labels, providerLabel(variant.Source))
-		}
-		text(hdc, strings.Join(labels, "  ·  ")+"  ·  "+status, rect{r.Left + 14*scale, r.Top + 72*scale, r.Right - 14*scale, r.Top + 98*scale}, smallFont, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-		return
-	}
-	meta := fileCountLabel(telegramGame.FileCount)
-	if telegramGame.TotalSize > 0 {
-		meta += "  ·  " + humanSize(telegramGame.TotalSize)
-	}
-	metaBottom := r.Bottom - (10+int32(max(1, g.ActionRows)*38)+4)*scale
-	metaTop := metaBottom - 22*scale
-	if metaTop >= r.Top+66*scale {
-		text(hdc, meta, rect{r.Left + 16*scale, metaTop, r.Right - 16*scale, metaBottom}, smallFont, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-	}
-}
-
 type cardTextExtent struct{ Width, Height int32 }
 
 func cardTextWidth(hdc uintptr, label string) int32 {
@@ -3223,12 +3109,12 @@ func cardTextWidth(hdc uintptr, label string) int32 {
 	return extent.Width
 }
 
-func wrapCardTitle(hdc uintptr, title string, width int) string {
+func wrapCardTitle(hdc uintptr, title string, width int, font uintptr) string {
 	words := strings.Fields(translateUI(title))
 	if len(words) < 2 {
 		return title
 	}
-	old, _, _ := pSelectObject.Call(hdc, fontCard)
+	old, _, _ := pSelectObject.Call(hdc, font)
 	defer pSelectObject.Call(hdc, old)
 	lines := make([]string, 0, 3)
 	line := words[0]

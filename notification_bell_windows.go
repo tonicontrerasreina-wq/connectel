@@ -81,7 +81,7 @@ func bellSurface(angle int, light bool) *glassSurface {
 	if !loadNotificationBellAlpha() {
 		return nil
 	}
-	const size = 40
+	const size = 28
 	pixels := make([]byte, size*size*4)
 	radians := float64(angle) * math.Pi / 180
 	sin, cos := math.Sin(radians), math.Cos(radians)
@@ -119,7 +119,8 @@ func drawNotificationBell(hdc uintptr, bounds rect) {
 	if !notificationBellStarted.IsZero() {
 		angle = int(math.Round(notificationBellAngle(time.Since(notificationBellStarted))/2)) * 2
 	}
-	icon := rect{bounds.Left+7, bounds.Top+6, bounds.Right-7, bounds.Bottom-8}
+	x, y := (bounds.Left+bounds.Right)/2, (bounds.Top+bounds.Bottom)/2
+	icon := rect{x - 14, y - 14, x + 14, y + 14}
 	if surface := bellSurface(angle, vaultPrefs.Light); surface != nil {
 		glassBlend(hdc, icon, surface, 255)
 	}

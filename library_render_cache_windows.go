@@ -285,6 +285,8 @@ type staticGameCard struct {
 	game    groupedFolder
 	cover   uint64
 	url     string
+	title   string
+	missing bool // No picture to wait for.
 }
 
 var staticGameCards = map[string]staticGameCard{}
@@ -370,6 +372,7 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	}
 	target := groupedCardCover(game, int(bounds.Right-bounds.Left)-4, 138)
 	art := bitmapVersion(getArtwork(target))
+	title, missing := gameDisplayName(game.gameFolder), art == 0 && cardCoverMissing(target)
 	key := catalogKey(game.gameFolder)
 	w, h := int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top)
 	if w <= 0 || h <= 0 {
@@ -377,7 +380,7 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	}
 	entry := staticGameCards[key]
 	if entry.surface == nil || entry.surface.width != w || entry.surface.height != h ||
-		entry.url != target || entry.cover != art || !reflect.DeepEqual(entry.game, game) {
+		entry.url != target || entry.cover != art || entry.title != title || entry.missing != missing || !reflect.DeepEqual(entry.game, game) {
 		if len(staticGameCards) >= 96 && entry.surface == nil {
 			for oldKey, old := range staticGameCards {
 				old.surface.close()
@@ -399,14 +402,11 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 		drawGameFolderCard(surface.dc, local, game)
 		paintingStaticCard = false
 		maskRoundedSurface(surface, 24)
-		entry = staticGameCard{surface: surface, game: game, url: target, cover: art}
+		entry = staticGameCard{surface: surface, game: game, url: target, cover: art, title: title, missing: missing}
 		staticGameCards[key] = entry
 	}
 	level := 0.0
 	buttonArea := rect{bounds.Left + 12, bounds.Bottom - 48, bounds.Right - 12, bounds.Bottom - 10}
-	if game.ActionRows > 0 {
-		buttonArea.Top = bounds.Bottom - 10 - int32(game.ActionRows*38)
-	}
 	hovered := !sortMenuCoversPointer() && inRect(int(glassMouse.X), int(glassMouse.Y), bounds) && !inRect(int(glassMouse.X), int(glassMouse.Y), buttonArea)
 	level = cardHoverValue(key, hovered)
 	if sortMenuCoversPointer() {

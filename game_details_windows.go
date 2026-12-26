@@ -42,12 +42,14 @@ func drawGalleryArrow(hdc uintptr, bounds rect, glyph string) {
 			pulse = math.Sin(math.Pi * t)
 		}
 	}
-	size := 23 + int(6*pulse+0.5)
+	cx, cy := (bounds.Left+bounds.Right)/2, (bounds.Top+bounds.Bottom)/2
+	roundFill(hdc, rect{cx - 21, cy - 21, cx + 21, cy + 21}, glassMix(rgb(20, 24, 38), cAction, cachedHoverLevel(level)), 42)
+	size := 15 + int(4*pulse+0.5)
 	font, _, _ := pCreateFontW.Call(^uintptr(size-1), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16("Segoe UI Symbol"))))
 	if font == 0 {
 		font = fontTitle
 	}
-	text(hdc, glyph, bounds, font, glassMix(cText, cAccent2, level), dtCenter|dtVCenter|dtSingleLine)
+	text(hdc, glyph, bounds, font, rgb(255, 255, 255), dtCenter|dtVCenter|dtSingleLine)
 	if font != fontTitle {
 		pDeleteObject.Call(font)
 	}
@@ -267,6 +269,133 @@ func detailButton(hdc uintptr, r rect, label, key string, accent bool) {
 	drawButton(hdc, r, label, accent)
 	detailHits = append(detailHits, hitRect{R: r, Key: key})
 }
+// detailAction is a button of the game page. Without a key it only informs.
+type detailAction struct {
+	label, key, text string
+	accent           bool
+}
+
+func gameDetailActions(g gameFolder, trailer string, otherInstall bool, otherInstalling []gameFolder) []detailAction {
+	var actions []detailAction
+	add := func(label, key string, accent bool) { actions = append(actions, detailAction{label: label, key: key, accent: accent}) }
+	local := localGameFiles{}
+	switch {
+	case g.Source == "telegram":
+		local = localFiles(g)
+		if local.play != "" {
+			add("Jugar", "local_play", true)
+		} else if local.setup != "" {
+			add("Abrir instalador", "local_setup", true)
+		}
+		add("Descargar juego", "download", local.play == "" && local.setup == "")
+	case g.Source == "minecraft" && g.SourceID == "java":
+		add("Jugar", "java_launcher", true)
+		label := "Cambiar perfil"
+		if javaProfile.Name != "" {
+			label = javaProfile.Name
+		}
+		add(label+"  ▾", "java_profile", false)
+		add("Abrir Prism", "java_prism", false)
+	case g.Source == "microsoft" || g.Source == "minecraft":
+		add("Jugar", "play", true)
+	case g.Installing:
+		add(installProgressLabel(g), "", false)
+	case g.Installed != nil && *g.Installed:
+		add("Jugar", "play", true)
+	case g.Installed != nil:
+		add("Instalar", "install", true)
+	}
+	if trailer != "" {
+		actions = append(actions, detailAction{label: "▶ Ver vídeo", key: "trailer", text: trailer})
+	}
+	if g.Source == "telegram" {
+		if local.play != "" && len(localLaunchChoices(g, local)) > 1 {
+			label := "Cambiar modo de inicio"
+			if len(xsemuLaunchChoices(g, local.folder)) > 0 {
+				label = "Cambiar emulador"
+			}
+			add(label, "local_launch_mode", false)
+		}
+		if otherInstall {
+			add("Instalar desde otra plataforma", "install_other", false)
+		}
+		for _, item := range otherInstalling {
+			add(providerLabel(item.Source)+" · "+installProgressLabel(item), "", false)
+		}
+		add("Elegir ejecutable…", "local_executable", false)
+		if local.play != "" && local.folder != "" {
+			add("Desinstalar", "local_uninstall", false)
+		}
+	} else if g.Installed != nil && *g.Installed && !g.Installing && g.Source != "microsoft" && g.Source != "minecraft" {
+		add("Desinstalar", "uninstall", false)
+	}
+	return actions
+}
+
+func gameDetailState(g gameFolder) string {
+	switch {
+	case g.Source == "telegram":
+		local := localFiles(g)
+		if local.play != "" {
+			return "Detectado · " + filepath.Base(local.play)
+		}
+		if local.setup != "" {
+			return "Instalador · " + filepath.Base(local.setup)
+		}
+		return fileCountLabel(g.FileCount) + " · " + humanSize(g.TotalSize)
+	case g.Installing:
+		return installProgressLabel(g)
+	case g.Installed != nil && *g.Installed:
+		return "Instalado · listo para jugar"
+	}
+	return "En tu biblioteca"
+}
+
+// detailBackdropArt prefers the wide artwork without a logo, then a capture:
+// a small store header would look blurred across the window.
+func detailBackdropArt(g gameFolder, m gameMetadata) *gameBitmap {
+	art := gameShelfArt(groupedFolder{gameFolder: g, Variants: []gameFolder{g}})
+	candidates := []string{art.Hero}
+	if len(m.Screenshots) > 0 {
+		candidates = append(candidates, m.Screenshots[0])
+	}
+	for _, target := range append(candidates, art.Wide, m.Cover, gameCover(g)) {
+		if target == "" {
+			continue
+		}
+		if bmp := getArtwork(target); bmp != nil {
+			return bmp
+		}
+		if !artworkFailed(target) {
+			return nil // Wait for the best one instead of showing several in a row.
+		}
+	}
+	return nil
+}
+
+// detailThumbLayout picks the number of columns that gives the largest
+// thumbnails beside the main picture.
+func detailThumbLayout(count, width, height int) (columns, thumbW, thumbH int) {
+	const gap = 12
+	for c := 1; c <= 3; c++ {
+		rows := (count + c - 1) / c
+		w := min((width-gap*(c-1))/c, (height-gap*(rows-1))/max(1, rows)*16/9)
+		if w > thumbW {
+			columns, thumbW = c, w
+		}
+	}
+	return max(1, columns), thumbW, thumbW * 9 / 16
+}
+
+func measureText(hdc uintptr, value string, width int, font uintptr) int {
+	r := rect{0, 0, int32(width), 0}
+	u, _ := syscall.UTF16FromString(strings.ReplaceAll(translateUI(value), "\x00", ""))
+	old, _, _ := pSelectObject.Call(hdc, font)
+	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&r)), dtWordBreak|0x400)
+	pSelectObject.Call(hdc, old)
+	return int(r.Bottom - r.Top)
+}
+
 func drawGameDetails(hdc uintptr, w, h int) {
 	g := *detailGame
 	// Refresh install state without letting metadata alter ownership or launcher IDs.
@@ -281,7 +410,6 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	ns.RUnlock()
 	*detailGame = g
 	detailHits = nil
-	detailButton(hdc, rect{28, 20, 164, 58}, "← Biblioteca", "back", false)
 	m, ready := cachedGameMetadata(g)
 	if !ready || m.Cover == "" || m.Description == "" || len(m.Screenshots) == 0 {
 		ns.RLock()
@@ -305,18 +433,20 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	if !ready || m.Cover == "" || m.Description == "" {
 		requestGameMetadata(g)
 	}
+	const top = 78
 	bottom := h - 20
 	left, right := 32, w-32
+	contentW := max(1, right-left)
 	available := max(1, w-258)
 	homeColumns := max(1, (available+16)/(243+16))
 	homeCardWidth := (available - 16*(homeColumns-1)) / homeColumns
-	recColumns := max(1, (right-left+16)/(homeCardWidth+16))
-	var otherInstallChoices []gameFolder
+	recColumns := max(1, (contentW+16)/(homeCardWidth+16))
+	otherInstall := false
 	var otherInstalling []gameFolder
 	var recommendations []gameFolder
 	ns.RLock()
 	if g.Source == "telegram" {
-		otherInstallChoices = installPlatformChoices(ns.Folders, g.Name)
+		otherInstall = len(installPlatformChoices(ns.Folders, g.Name)) > 0
 		for _, candidate := range ns.Folders {
 			if candidate.Source != "telegram" && candidate.Installing && sameGameTitle(candidate.Name, g.Name) {
 				otherInstalling = append(otherInstalling, candidate)
@@ -332,310 +462,215 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		}
 	}
 	ns.RUnlock()
-	// Active downloads live inside the notification center.
-	job, show := downloadJob{}, false
-	var notice rect
-	if show {
-		notice = downloadNoticeBounds(w, h, downloadMinimized[job.ID] && !downloadFinished(job))
+
+	// Text block over the artwork.
+	textW := min(contentW, max(520, min(760, w*48/100)))
+	title := gameDisplayName(g)
+	titleFont, titleH := fontBig, 80
+	if textWidth(hdc, translateUI(title), fontBig) > textW {
+		titleFont, titleH = fontHero, 48
 	}
-	sideW := 264
-	mainW := right - left - sideW - 28
+	tags := strings.Join(m.Genres, "   ·   ")
+	if tags == "" {
+		tags = "VIDEOJUEGO"
+	}
+	facts := make([]string, 0, 3)
+	for _, fact := range []string{providerLabel(g.Source), m.Developer, m.Release} {
+		if fact != "" {
+			facts = append(facts, fact)
+		}
+	}
 	summary := m.Description
 	if summary == "" {
 		summary = "Descripción no disponible."
 	}
-	// Keep the right-hand panel within the gallery for unusually long store text.
 	// Prefer a complete sentence, with a bounded fallback when there is none.
-	longDescription := len([]rune(summary)) > 220
+	longDescription := len([]rune(summary)) > 300
 	if runes := []rune(summary); longDescription && !detailDescriptionExpanded {
-		short := string(runes[:220])
-		if cut := strings.LastIndexAny(short, ".!? "); cut > 100 {
+		short := string(runes[:300])
+		if cut := strings.LastIndexAny(short, ".!? "); cut > 140 {
 			short = short[:cut+1]
 		}
 		summary = strings.TrimSpace(short) + "…"
 	}
-	measure := rect{0, 0, int32(sideW), 0}
-	u, _ := syscall.UTF16FromString(strings.ReplaceAll(summary, "\x00", ""))
-	oldFont, _, _ := pSelectObject.Call(hdc, fontSmall)
-	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&measure)), dtWordBreak|0x400)
-	pSelectObject.Call(hdc, oldFont)
-	summaryH := max(24, int(measure.Bottom-measure.Top))
-	descriptionControlH := 0
+	summaryH := max(20, measureText(hdc, summary, textW, fontBody))
+	moreH := 0
 	if longDescription {
-		descriptionControlH = 24
+		moreH = 26
 	}
-	actionCount := 0
-	if g.Source == "telegram" {
-		local := localFiles(g)
-		actionCount = 2
-		if len(otherInstallChoices) > 0 {
-			actionCount++
+	actions := gameDetailActions(g, trailer, otherInstall, otherInstalling)
+	buttons := make([]rect, len(actions)) // Relative to the first button.
+	x, rowY := 0, 0
+	for i, action := range actions {
+		width := textWidth(hdc, translateUI(action.label), fontBody) + 40
+		if action.accent {
+			width = max(width, 170)
 		}
-		actionCount += len(otherInstalling)
-		if local.play != "" || local.setup != "" {
-			actionCount++
+		width = min(width, textW)
+		if x > 0 && x+width > textW {
+			x, rowY = 0, rowY+52
 		}
-		if local.play != "" && len(localLaunchChoices(g, local)) > 1 {
-			actionCount++
-		}
-		if local.play != "" && local.folder != "" {
-			actionCount++
-		}
-	} else if g.Source == "minecraft" && g.SourceID == "java" {
-		actionCount = 3
-	} else if g.Source == "microsoft" || g.Source == "minecraft" {
-		actionCount = 1
-	} else if g.Installed != nil {
-		actionCount = 1
-		if *g.Installed {
-			actionCount++
-		}
+		buttons[i] = rect{int32(x), int32(rowY), int32(x + width), int32(rowY + 42)}
+		x += width + 10
 	}
-	lines := 1 // Platform.
-	if m.Developer != "" {
-		lines++
+	buttonsH := 0
+	if len(actions) > 0 {
+		buttonsH = rowY + 42
 	}
-	if m.Release != "" {
-		lines++
+	blockH := 24 + titleH + 26 + 14 + summaryH + moreH + 16 + 24 + 12 + buttonsH
+	heroH := max(top+18+blockH+30, h*56/100)
+
+	// Gallery: one large picture and its thumbnails.
+	pictures := detailGalleryPictures(g, m)
+	if detailImage >= len(pictures) {
+		detailImage = 0
 	}
-	heroH := max(420, 132+summaryH+descriptionControlH+6+22+4+actionCount*42+10+lines*20+12)
-	thumbW := min(150, max(45, (mainW-10*5)/6))
-	thumbH := thumbW * 9 / 16
+	thumbs := min(6, len(pictures))
+	pictureH := max(240, min(620, min(contentW*62/100*9/16, bottom-top-40)))
+	pictureW := pictureH * 16 / 9
+	if pictureW > contentW {
+		pictureW, pictureH = contentW, contentW*9/16
+	}
+	thumbColumns, thumbW, thumbH := 1, 0, 0
+	if thumbs > 1 {
+		thumbColumns, thumbW, thumbH = detailThumbLayout(thumbs, contentW-pictureW-16, pictureH)
+	}
 	recRows := (len(recommendations) + recColumns - 1) / recColumns
-	sideHeight := heroH
-	contentH := 104 + sideHeight + thumbH + 70
+	contentH := heroH - top + pictureH + 12 + 40
 	if len(recommendations) > 0 {
-		contentH += 80 + recRows*304
+		contentH += 62 + recRows*(gameCardHeight+16)
 	}
-	if show && contentH > int(notice.Top)-78 {
-		contentH += int(notice.Bottom-notice.Top) + 16
-	}
-	maxScroll := max(0, contentH-(bottom-78))
+	maxScroll := max(0, contentH-(bottom-top))
 	scroll = min(scroll, maxScroll)
 	ns.Lock()
 	ns.ScrollY = scroll
 	ns.MaxScroll = maxScroll
 	ns.Unlock()
-	setScrollRange(mainHWND, maxScroll, max(1, bottom-78), scroll)
-	drawScrollableLayer(hdc, rect{0, 78, int32(w), int32(bottom)}, func() {
-		y := 92 - scroll
-		text(hdc, gameDisplayName(g), rect{int32(left), int32(y), int32(right), int32(y + 48)}, fontHero, cText, dtSingleLine|dtVCenter|dtEndEllipsis)
-		tags := strings.Join(m.Genres, "   ·   ")
-		if tags == "" {
-			tags = "VIDEOJUEGO  ·  " + strings.ToUpper(providerLabel(g.Source))
+	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
+
+	drawDetailBackdrop(hdc, detailBackdropArt(g, m), w, heroH+90, scroll)
+	detailButton(hdc, rect{28, 20, 164, 58}, "← Biblioteca", "back", false)
+	hit := func(r rect, key, value string, id int) {
+		detailHits = append(detailHits, hitRect{R: visibleCardRect(r, top, bottom), Key: key, Text: value, ID: int64(id)})
+	}
+	drawScrollableLayer(hdc, rect{0, top, int32(w), int32(bottom)}, func() {
+		y := heroH - 30 - blockH - scroll
+		line := func(value string, height int, font, color, flags uintptr) {
+			text(hdc, value, rect{int32(left), int32(y), int32(left + textW), int32(y + height)}, font, color, flags)
+			y += height
 		}
-		text(hdc, tags, rect{int32(left), int32(y + 50), int32(right), int32(y + 74)}, fontSmall, cMuted, dtSingleLine|dtEndEllipsis)
-		y += 90
-		hero := rect{int32(left), int32(y), int32(left + mainW), int32(y + heroH)}
-		drawGlassPanel(hdc, hero, 24, 0)
-		pictures := detailGalleryPictures(g, m)
-		if detailImage >= len(pictures) {
-			detailImage = 0
+		const single = dtSingleLine | dtVCenter | dtEndEllipsis
+		line(tags, 24, fontSmall, cAccent2, single)
+		line(title, titleH, titleFont, cText, single)
+		line(strings.Join(facts, "  ·  "), 26, fontSmall, cMuted, single)
+		y += 14
+		line(summary, summaryH, fontBody, cText, dtWordBreak)
+		if longDescription {
+			label := "Ver más"
+			if detailDescriptionExpanded {
+				label = "Ver menos"
+			}
+			link := rect{int32(left), int32(y), int32(left+textWidth(hdc, translateUI(label), fontSmall)) + 4, int32(y + moreH)}
+			text(hdc, label, link, fontSmall, cAccent2, dtSingleLine|dtVCenter)
+			hit(link, "description_more", "", 0)
+			y += moreH
 		}
+		y += 16
+		drawProviderIcon(hdc, rect{int32(left), int32(y + 1), int32(left + 22), int32(y + 23)}, g.Source)
+		text(hdc, gameDetailState(g), rect{int32(left + 31), int32(y), int32(left + textW), int32(y + 24)}, fontBody, cAccent2, single)
+		y += 36
+		for i, action := range actions {
+			r := buttons[i]
+			r = rect{r.Left + int32(left), r.Top + int32(y), r.Right + int32(left), r.Bottom + int32(y)}
+			drawButton(hdc, r, action.label, action.accent)
+			if action.key != "" {
+				hit(r, action.key, action.text, 0)
+			}
+		}
+
+		y = heroH - scroll
+		picture := rect{int32(left), int32(y), int32(left + pictureW), int32(y + pictureH)}
+		drawGlassPanel(hdc, picture, 24, 0)
 		target := ""
 		if len(pictures) > 0 {
 			target = pictures[detailImage]
 		}
-		if !drawRoundedArtwork(hdc, hero, target, true, 24) {
+		if !drawRoundedArtwork(hdc, picture, target, true, 24) {
 			label := "Buscando imágenes del juego…"
 			if ready && target == "" {
 				label = "No se han encontrado imágenes verificadas"
 			} else if target != "" {
 				label = "Cargando imagen…"
-				artwork.Lock()
-				failed := !artwork.failed[target].IsZero()
-				artwork.Unlock()
-				if failed {
+				if artworkFailed(target) {
 					label = "Imagen no disponible. Puedes elegir otra captura."
 				}
 			}
-			text(hdc, label, hero, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
+			text(hdc, label, picture, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
 		}
-		if len(pictures) > 1 {
-			cy := (hero.Top + hero.Bottom) / 2
-			previous := rect{hero.Left + 14, cy - 27, hero.Left + 68, cy + 27}
-			next := rect{hero.Right - 68, cy - 27, hero.Right - 14, cy + 27}
-			drawGalleryArrow(hdc, visibleCardRect(previous, 78, bottom), "◀")
-			drawGalleryArrow(hdc, visibleCardRect(next, 78, bottom), "▶")
-			detailHits = append(detailHits,
-				hitRect{R: visibleCardRect(previous, 78, bottom), Key: "image_previous", ID: int64((detailImage + len(pictures) - 1) % len(pictures))},
-				hitRect{R: visibleCardRect(next, 78, bottom), Key: "image_next", ID: int64((detailImage + 1) % len(pictures))})
-		}
-		if trailer != "" {
-			button := rect{hero.Left + 18, hero.Bottom - 51, hero.Left + 165, hero.Bottom - 12}
-			drawButton(hdc, button, "▶ Ver vídeo", true)
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(button, 78, bottom), Key: "trailer", Text: trailer})
-		}
-		sx := left + mainW + 28
-		sidePanel := rect{int32(sx - 12), int32(y), int32(right + 12), int32(y + heroH)}
-		drawGlassPanel(hdc, sidePanel, 24, 0)
-		cover := rect{sidePanel.Left + 1, sidePanel.Top + 1, sidePanel.Right - 1, int32(y + 124)}
-		roundFill(hdc, cover, cPanel, 10)
-		coverTarget := m.Cover
-		if coverTarget == "" {
-			coverTarget = cardGameCover(g, int(cover.Right-cover.Left), int(cover.Bottom-cover.Top))
-		}
-		if !drawRoundedArtworkMode(hdc, cover, coverTarget, false, coverCanFitWithoutCropping(coverTarget, int(cover.Right-cover.Left), int(cover.Bottom-cover.Top)), 22) {
-			cx, cy := (cover.Left+cover.Right)/2, (cover.Top+cover.Bottom)/2
-			drawProviderIcon(hdc, rect{cx - 20, cy - 20, cx + 20, cy + 20}, g.Source)
-		}
-		state := "En tu biblioteca"
-		if g.Source == "telegram" {
-			state = fileCountLabel(g.FileCount) + " · " + humanSize(g.TotalSize)
-			if local := localFiles(g); local.play != "" {
-				state = "Detectado · " + filepath.Base(local.play)
-			} else if local.setup != "" {
-				state = "Instalador · " + filepath.Base(local.setup)
-			}
-		} else if g.Installing {
-			state = installProgressLabel(g) + " · " + providerLabel(g.Source)
-		} else if g.Installed != nil && *g.Installed {
-			state = "Instalado · listo para jugar"
-		}
-		text(hdc, summary, rect{int32(sx), int32(y + 132), int32(right), int32(y + 132 + summaryH)}, fontSmall, cText, dtWordBreak)
-		if longDescription {
-			label := "… Ver más"
-			if detailDescriptionExpanded {
-				label = "Ver menos"
-			}
-			x := int32(sx)
-			link := rect{x, int32(y + 132 + summaryH), x + detailInlineWidth(hdc, label, fontSmall) + 4, int32(y + 132 + summaryH + 24)}
-			text(hdc, label, link, fontSmall, cAccent2, dtSingleLine|dtVCenter)
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(link, 78, bottom), Key: "description_more"})
-		}
-		stateY := y + 132 + summaryH + descriptionControlH + 6
-		text(hdc, state, rect{int32(sx), int32(stateY), int32(right), int32(stateY + 22)}, fontSmall, cAccent2, dtSingleLine|dtVCenter|dtEndEllipsis)
-		by := stateY + 26
-		addAction := func(label, key string, accent bool) {
-			r := rect{int32(sx), int32(by), int32(right), int32(by + 36)}
-			if accent {
-				drawGameActionButton(hdc, r, label)
-			} else {
-				drawButton(hdc, r, label, false)
-			}
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(r, 78, bottom), Key: key})
-			by += 42
-		}
-		if g.Source == "telegram" {
-			local := localFiles(g)
-			if local.play != "" {
-				addAction("Jugar", "local_play", true)
-				if len(localLaunchChoices(g, local)) > 1 {
-					label := "Cambiar modo de inicio"
-					if len(xsemuLaunchChoices(g, local.folder)) > 0 { label = "Cambiar emulador" }
-					addAction(label, "local_launch_mode", false)
+		if count := len(pictures); count > 1 {
+			cy := (picture.Top + picture.Bottom) / 2
+			previous := rect{picture.Left + 14, cy - 27, picture.Left + 68, cy + 27}
+			next := rect{picture.Right - 68, cy - 27, picture.Right - 14, cy + 27}
+			drawGalleryArrow(hdc, visibleCardRect(previous, top, bottom), "◀")
+			drawGalleryArrow(hdc, visibleCardRect(next, top, bottom), "▶")
+			hit(previous, "image_previous", "", (detailImage+count-1)%count)
+			hit(next, "image_next", "", (detailImage+1)%count)
+			for i := 0; i < thumbs && thumbW >= 40; i++ {
+				tx := left + pictureW + 16 + (i%thumbColumns)*(thumbW+12)
+				ty := y + (i/thumbColumns)*(thumbH+12)
+				r := rect{int32(tx), int32(ty), int32(tx + thumbW), int32(ty + thumbH)}
+				drawGlassPanel(hdc, r, 16, 0)
+				drawRoundedArtwork(hdc, r, pictures[i], false, 16)
+				if i == detailImage {
+					strokeRound(hdc, r, cAccent2, 2, 16)
 				}
-			} else if local.setup != "" {
-				addAction("Abrir instalador", "local_setup", true)
-			}
-			addAction("Descargar juego", "download", local.play == "" && local.setup == "")
-			addAction("Elegir ejecutable…", "local_executable", false)
-			if len(otherInstallChoices) > 0 {
-				addAction("Instalar desde otra plataforma", "install_other", false)
-			}
-			for _, item := range otherInstalling {
-				r := rect{int32(sx), int32(by), int32(right), int32(by + 36)}
-				drawButton(hdc, r, providerLabel(item.Source)+" · "+installProgressLabel(item), false)
-				by += 42
-			}
-			if local.play != "" && local.folder != "" {
-				addAction("Desinstalar", "local_uninstall", false)
-			}
-		} else if g.Source == "microsoft" {
-			addAction("Jugar", "play", true)
-		} else if g.Source == "minecraft" && g.SourceID == "java" {
-			label := "Cambiar perfil"
-			if javaProfile.Name != "" {
-				label = javaProfile.Name
-			}
-			addAction(label+"  ▾", "java_profile", false)
-			addAction("Jugar", "java_launcher", true)
-			addAction("Abrir Prism", "java_prism", false)
-		} else if g.Source == "minecraft" {
-			addAction("Jugar", "play", true)
-		} else if g.Installing {
-			r := rect{int32(sx), int32(by), int32(right), int32(by + 36)}
-			drawButton(hdc, r, installProgressLabel(g), false)
-			by += 42
-		} else if g.Installed != nil {
-			if *g.Installed {
-				addAction("Jugar", "play", true)
-				addAction("Desinstalar", "uninstall", false)
-			} else {
-				addAction("Instalar", "install", true)
+				hit(r, "image", "", i)
 			}
 		}
-		by += 10
-		for _, line := range []string{providerLabel(g.Source), m.Developer, m.Release} {
-			if line != "" {
-				text(hdc, line, rect{int32(sx), int32(by), int32(right), int32(by + 19)}, fontSmall, cMuted, dtSingleLine|dtEndEllipsis)
-				by += 20
-			}
-		}
-		strokeRound(hdc, sidePanel, glassMix(cLine, cAccent, 0.2), 1, 24)
-		ty := y + heroH + 14
-		for i, picture := range pictures {
-			if i >= 6 {
-				break
-			}
-			x := left + i*(thumbW+10)
-			r := rect{int32(x), int32(ty), int32(x + thumbW), int32(ty + thumbH)}
-			drawGlassPanel(hdc, r, 14, 0)
-			drawRoundedArtwork(hdc, r, picture, false, 14)
-			if i == detailImage {
-				strokeRound(hdc, r, cAccent2, 2, 4)
-			}
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(r, 78, bottom), Key: "image", ID: int64(i)})
-		}
-		dy := ty + thumbH + 12
+		y += pictureH + 12
 		if m.SourceURL != "" {
-			label := m.Source
-			r := rect{int32(left), int32(dy), int32(left) + detailInlineWidth(hdc, label, fontSmall) + 2, int32(dy + 30)}
-			text(hdc, label, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, 78, bottom))), dtSingleLine|dtVCenter)
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(r, 78, bottom), Key: "source", Text: m.SourceURL})
+			r := rect{int32(left), int32(y), int32(left) + detailInlineWidth(hdc, m.Source, fontSmall) + 2, int32(y + 30)}
+			text(hdc, m.Source, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, top, bottom))), dtSingleLine|dtVCenter)
+			hit(r, "source", m.SourceURL, 0)
 		} else if ready {
-			r := rect{int32(left), int32(dy), int32(left + 180), int32(dy + 38)}
+			r := rect{int32(left), int32(y), int32(left + 180), int32(y + 38)}
 			drawButton(hdc, r, "Reintentar búsqueda", false)
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(r, 78, bottom), Key: "retry"})
+			hit(r, "retry", "", 0)
 		}
-		if len(recommendations) > 0 {
-			ry := max(dy+32, y+sideHeight+20)
-			text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(ry), int32(right), int32(ry + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
-			for i, candidate := range recommendations {
-				row := i / recColumns
-				rowCount := min(recColumns, len(recommendations)-row*recColumns)
-				gap := 16
-				if rowCount == recColumns && rowCount > 1 {
-					gap = (right - left - rowCount*homeCardWidth) / (rowCount - 1)
-				}
-				rowWidth := rowCount*homeCardWidth + max(0, rowCount-1)*gap
-				x := left + (right-left-rowWidth)/2 + (i%recColumns)*(homeCardWidth+gap)
-				cy := ry + 42 + (i/recColumns)*304
-				card := rect{int32(x), int32(cy), int32(x + homeCardWidth), int32(cy + 288)}
-				if card.Bottom < 74 || int(card.Top) > bottom+4 {
-					continue
-				}
-				group := groupedFolder{gameFolder: candidate, Variants: []gameFolder{candidate}, LocalPlay: localFiles(candidate).play}
-				drawCachedGameCard(hdc, card, group)
-				activateCardButtons(candidate, card)
-				button := rect{card.Right - 118, card.Bottom - 42, card.Right - 12, card.Bottom - 10}
-				action := "recommendation_download"
-				label := "Descargar"
-				if group.LocalPlay != "" {
-					action = "recommendation_play"
-					label = "Jugar"
-				}
-				drawGameActionButton(hdc, button, label)
-				activeCardBounds, activeCardLevel = rect{}, 0
-				detailHits = append(detailHits, hitRect{R: visibleCardRect(button, 78, bottom), Key: action, Text: candidate.Name, SourceID: candidate.Source})
-				detailHits = append(detailHits, hitRect{R: visibleCardRect(card, 78, bottom), Key: "recommendation", Text: candidate.Name, SourceID: candidate.Source})
+		if len(recommendations) == 0 {
+			return
+		}
+		y += 52
+		text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(y), int32(right), int32(y + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
+		for i, candidate := range recommendations {
+			row := i / recColumns
+			rowCount := min(recColumns, len(recommendations)-row*recColumns)
+			gap := 16
+			if rowCount == recColumns && rowCount > 1 {
+				gap = (contentW - rowCount*homeCardWidth) / (rowCount - 1)
 			}
+			cx := left + (i%recColumns)*(homeCardWidth+gap)
+			cy := y + 42 + row*(gameCardHeight+16)
+			card := rect{int32(cx), int32(cy), int32(cx + homeCardWidth), int32(cy + gameCardHeight)}
+			if card.Bottom < 74 || int(card.Top) > bottom+4 {
+				continue
+			}
+			group := groupedFolder{gameFolder: candidate, Variants: []gameFolder{candidate}, LocalPlay: localFiles(candidate).play}
+			drawCachedGameCard(hdc, card, group)
+			activateCardButtons(candidate, card)
+			button := rect{card.Left + 14, card.Bottom - 46, card.Right - 14, card.Bottom - 12}
+			action := "recommendation_download"
+			if group.LocalPlay != "" {
+				action = "recommendation_play"
+				drawGameActionButton(hdc, button, "Jugar")
+			} else {
+				drawQuietActionButton(hdc, button, "Descargar")
+			}
+			activeCardBounds, activeCardLevel = rect{}, 0
+			detailHits = append(detailHits, hitRect{R: visibleCardRect(button, top, bottom), Key: action, Text: candidate.Name, SourceID: candidate.Source})
+			detailHits = append(detailHits, hitRect{R: visibleCardRect(card, top, bottom), Key: "recommendation", Text: candidate.Name, SourceID: candidate.Source})
 		}
 	})
-	// Fixed header hit targets are re-added after the clipped, scrollable content.
-	if show {
-		drawJobProgress(hdc, notice, job)
-	}
 }
 
 func gameCover(g gameFolder) string {

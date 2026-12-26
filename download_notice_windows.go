@@ -224,7 +224,7 @@ func drawJobProgress(hdc uintptr, bounds rect, job downloadJob) {
 		pSetTimer.Call(mainHWND, downloadAnimationTimer, 16, 0)
 	}
 	downloadBar.bounds = bar
-	drawDownloadBar(hdc, bar, downloadBar.value(now))
+	drawDownloadBar(hdc, bar, downloadBar.value(now), cAccent)
 }
 
 // Variation describes only recent measured progress samples, not the cause
@@ -313,11 +313,11 @@ func drawSpeedArea(hdc uintptr, area rect, samples []float64, color uintptr) {
 		s.close()
 	}
 }
-func drawDownloadBar(hdc uintptr, bounds rect, percent float64) {
+func drawDownloadBar(hdc uintptr, bounds rect, percent float64, color uintptr) {
 	roundFill(hdc, bounds, cLine, 7)
 	progress := bounds
 	progress.Right = progress.Left + int32(float64(bounds.Right-bounds.Left)*percent/100)
 	if progress.Right > progress.Left {
-		roundFill(hdc, progress, cSignal, 7)
+		roundFill(hdc, progress, color, 7)
 	}
 }

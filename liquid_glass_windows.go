@@ -143,6 +143,7 @@ func (s *glassSurface) close() {
 	}
 }
 func disposeGlass() {
+	disposeIcons()
 	clearRoundedArtwork()
 	for _, s := range smoothFills {
 		s.close()
@@ -331,7 +332,7 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 		lists = nil
 	}
 	if sortMenuCoversPointer() && !occluded {
-		lists = [][]hitRect{sortMenuHits}
+		lists = [][]hitRect{sortMenuHits, cardMenu.hits}
 	}
 	if detailGame == nil {
 		if !sortMenuCoversPointer() && !occluded {

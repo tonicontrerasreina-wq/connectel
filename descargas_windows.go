@@ -76,16 +76,15 @@ func downloadCover(game gameFolder, w, h int, large bool) string {
 }
 
 // drawDownloadCover always fills its frame: until there is a picture it shows
-// a quiet panel with the platform icon.
-func drawDownloadCover(hdc uintptr, r rect, cover, source string, radius int32) {
+// a gradient with the platform icon.
+func drawDownloadCover(hdc uintptr, r rect, cover, name, source string, radius int32) {
 	if cover == "" || !drawRoundedArtwork(hdc, r, cover, false, radius) {
-		roundFill(hdc, r, cPanel2, radius)
-		size := min32(r.Right-r.Left, r.Bottom-r.Top) * 2 / 5
-		x, y := (r.Left+r.Right-size)/2, (r.Top+r.Bottom-size)/2
 		if source == "" {
 			source = "telegram"
 		}
-		drawProviderIcon(hdc, rect{x, y, x + size, y + size}, source)
+		saved := glassClip(hdc, r, radius)
+		drawPlaceholderCover(hdc, r, name, source, false)
+		pRestoreDC.Call(hdc, saved)
 	}
 	strokeRound(hdc, r, glassMix(cLine, rgb(255, 255, 255), 0.12+0.4*cachedHoverLevel(glassHoverLevel(r))), 1, radius)
 }
@@ -243,6 +242,84 @@ func downloadSummary(active, finished int, speed float64) string {
 	return strings.Join(parts, " · ")
 }
 
+// suggestedDownloads returns games from Telegram that are not on this PC yet.
+func suggestedDownloads(limit int) (games []gameFolder, any bool) {
+	ns.RLock()
+	folders := ns.Folders
+	ns.RUnlock()
+	if !vaultSourceEnabled("telegram") {
+		return nil, false
+	}
+	for _, game := range folders {
+		if game.Source != "telegram" || game.FileCount == 0 || game.Name == ungroupedGame {
+			continue
+		}
+		any = true
+		if len(games) == limit {
+			break
+		}
+		if localFiles(game).play == "" {
+			games = append(games, game)
+		}
+	}
+	return games, any
+}
+
+func drawEmptyDownloads(hdc uintptr, left, right, h int) {
+	const coverW, coverH, gap = 214, 100, 16
+	columns := max(1, min(5, (right-left+gap)/(coverW+gap)))
+	games, any := suggestedDownloads(columns)
+	blockH := 250
+	if h < blockH+coverH+190 {
+		games = nil // No room for the pictures.
+	}
+	if len(games) > 0 {
+		blockH += 72 + coverH + 30
+	}
+	c := int32(left+right) / 2
+	y := int32(max(90, (h-blockH)/2))
+	circle := rect{c - 44, y, c + 44, y + 88}
+	roundFill(hdc, circle, glassMix(cPanel2, cAction, 0.22), 88)
+	strokeRound(hdc, circle, glassMix(cLine, cAction, 0.5), 1, 88)
+	drawIcon(hdc, circle, "download", 38, cAccent2)
+	line := func(value string, top, height int32, font, color uintptr) {
+		text(hdc, value, rect{int32(left), y + top, int32(right), y + top + height}, font, color, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
+	}
+	line("No hay descargas ahora mismo", 104, 36, fontTitle, cText)
+	label, key := "Ver juegos de Telegram", "downloads_browse"
+	ns.RLock()
+	connected := ns.Status.User != ""
+	ns.RUnlock()
+	if any {
+		line("Elige un juego de Telegram y pulsa Descargar. Aquí verás cómo avanza.", 142, 26, fontBody, cMuted)
+	} else if connected && vaultSourceEnabled("telegram") {
+		line("Tus juegos de Telegram todavía se están cargando.", 142, 26, fontBody, cMuted)
+	} else {
+		line("Conecta Telegram en Ajustes para ver los juegos que puedes descargar.", 142, 26, fontBody, cMuted)
+		label, key = "Abrir ajustes", "vault_settings"
+	}
+	button := rect{c - 115, y + 186, c + 115, y + 228}
+	drawButton(hdc, button, label, true)
+	actionHits = append(actionHits, hitRect{R: button, Key: key})
+	ambient.target = ""
+	if len(games) == 0 {
+		return
+	}
+	line("Puedes empezar por uno de estos", 268, 28, fontCard, cMuted)
+	x := c - int32(len(games)*(coverW+gap)-gap)/2
+	for i, game := range games {
+		r := rect{x, y + 308, x + coverW, y + 308 + coverH}
+		cover := downloadCover(game, coverW, coverH, false)
+		if i == 0 {
+			ambient.target = cover
+		}
+		drawDownloadCover(hdc, r, cover, game.Name, game.Source, 18)
+		text(hdc, gameDisplayName(game), rect{r.Left, r.Bottom + 6, r.Right, r.Bottom + 28}, fontSmall, cText, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
+		actionHits = append(actionHits, hitRect{R: r, Key: "job_open", Text: game.Name})
+		x += coverW + gap
+	}
+}
+
 func drawDownloadsPage(hdc uintptr, w, h int) {
 	left, right, top, bottom := 234, w-24, 84, h-16
 	jobs, active, speed := orderedDownloads()
@@ -268,9 +345,7 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
 
 	if len(jobs) == 0 {
-		ambient.target = ""
-		text(hdc, "No hay descargas ahora mismo", rect{int32(left), int32(h/2 - 50), int32(right), int32(h/2 - 10)}, fontTitle, cText, dtCenter|dtVCenter|dtSingleLine)
-		text(hdc, "Elige un juego de Telegram y pulsa Descargar. Aquí verás cómo avanza.", rect{int32(left), int32(h/2 - 6), int32(right), int32(h/2 + 24)}, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
+		drawEmptyDownloads(hdc, left, right, h)
 		return
 	}
 	text(hdc, downloadSummary(active, len(jobs)-active, speed), rect{236, 53, int32(w - 260), 72}, fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -308,7 +383,7 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 				}
 				art := downloadArtRect(r, cover)
 				drawDownloadHeroBackground(hdc, r, cover)
-				drawDownloadCover(hdc, art, cover, game.Source, 18)
+				drawDownloadCover(hdc, art, cover, game.Name, game.Source, 18)
 				white, soft := rgb(255, 255, 255), rgb(213, 220, 242)
 				x, edge := r.Left+28, art.Left-28
 				text(hdc, downloadLabel(job), rect{x, r.Top + 22, edge, r.Top + 46}, fontCard, soft, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -318,10 +393,11 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 				numberRight := x + int32(textWidth(hdc, number, fontBig))
 				text(hdc, number, rect{x, r.Top + 116, numberRight + 4, r.Top + 192}, fontBig, white, dtLeft|dtVCenter|dtSingleLine)
 				text(hdc, downloadDetail(job), rect{numberRight + 18, r.Top + 154, edge, r.Top + 184}, fontCard, soft, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-				drawDownloadBar(hdc, rect{x, r.Top + 200, edge, r.Top + 212}, percent)
+				accent := coverAccent(cover)
+				drawDownloadBar(hdc, rect{x, r.Top + 200, edge, r.Top + 212}, percent, accent)
 				controls(job, x, r.Top+232)
 				if edge-(x+254) >= 140 && job.Status == "downloading" {
-					drawSpeedArea(hdc, rect{x + 254, r.Top + 226, edge, r.Bottom - 24}, job.SpeedHistory, rgb(175, 200, 255))
+					drawSpeedArea(hdc, rect{x + 254, r.Top + 226, edge, r.Bottom - 24}, job.SpeedHistory, glassMix(accent, white, 0.45))
 				}
 				if known {
 					hit(art, "job_open", game.Name)
@@ -340,7 +416,8 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 			roundFill(hdc, r, cPanel, 22)
 			strokeRound(hdc, r, cLine, 1, 22)
 			thumb := rect{r.Left + 10, r.Top + 10, r.Left + 156, r.Bottom - 10} // Store header proportions.
-			drawDownloadCover(hdc, thumb, downloadCover(game, 146, downloadRowHeight-30, false), game.Source, 14)
+			cover := downloadCover(game, 146, downloadRowHeight-30, false)
+			drawDownloadCover(hdc, thumb, cover, game.Name, game.Source, 14)
 			textLeft, textRight := r.Left+174, r.Right-262
 			titleTop := r.Top + 12
 			if downloadFinished(job) {
@@ -353,7 +430,7 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 			}
 			text(hdc, downloadRowStatus(job), rect{textLeft, titleTop + 26, textRight, titleTop + 48}, fontBody, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			if !downloadFinished(job) {
-				drawDownloadBar(hdc, rect{textLeft, r.Bottom - 20, textRight, r.Bottom - 12}, percent)
+				drawDownloadBar(hdc, rect{textLeft, r.Bottom - 20, textRight, r.Bottom - 12}, percent, coverAccent(cover))
 				controls(job, r.Right-244, r.Top+24)
 			} else if known {
 				button(rect{r.Right - 124, r.Top + 24, r.Right - 14, r.Top + 64}, "Ver juego", "job_open", game.Name, job.Status == "done")
