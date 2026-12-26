@@ -493,32 +493,29 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	galleryEnd := top + pictureH + rows*(thumbH+gap)
 	panelX := left + galleryW + 24
 	panelW := w - panelX
-	infoX := panelX + 28
+	bannerW := w - 32 - panelX
+	infoX := panelX + 8
 	infoW := min(820, w-32-infoX)
 
 	// Panel: the whole artwork, with the logo or the name where it melts.
-	bannerH := panelW * 32 / 100 // Usual shape, until it is loaded.
+	bannerH := bannerW * 32 / 100 // Usual shape, until it is loaded.
 	title := gameDisplayName(g)
-	backdrop := detailBackdropArt(g, m, panelW)
+	backdrop := detailBackdropArt(g, m, bannerW)
 	if backdrop != nil {
-		bannerH = bannerHeight(backdrop, panelW, h*42/100)
+		bannerH = bannerHeight(backdrop, bannerW, h*40/100)
 	}
 	var logo *glassSurface
 	waitingLogo := false
-	if target := detailArt(g).Logo; target != "" && backdrop != nil {
+	if target := detailArt(g).Logo; target != "" {
 		picture := loadDetailPicture(target, false)
 		if picture.bmp != nil {
-			light := false
-			logo, light = detailLogoSurface(picture.bmp, min(infoW-70, max(200, panelW*46/100)), min(150, h*15/100))
-			if light != vaultPrefs.Light {
-				logo = nil // It would vanish over the panel.
-			}
+			logo = detailLogoSurface(picture.bmp, min(infoW-70, max(200, panelW*46/100)), min(150, h*15/100))
 		} else if !picture.done && time.Since(picture.started) < 1500*time.Millisecond {
 			waitingLogo = true // Do not swap the name for the logo at once.
 			time.AfterFunc(1500*time.Millisecond, func() { pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0) })
 		}
 	}
-	titleW := infoW - 60 // The bell is at the right.
+	titleW := infoW
 	titleFont, titleLine := fontMid, 52
 	titleLines := []string{title}
 	if textWidth(hdc, translateUI(title), fontMid) > titleW {
@@ -532,7 +529,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	if backdrop == nil && ready && len(pictures) == 0 {
 		bannerH = 0 // No artwork is expected.
 	}
-	titleY := max(26, bannerH-min(titleH*60/100, bannerH*24/100))
+	titleY := top + max(0, bannerH-min(titleH*60/100, bannerH*24/100)) // Level with the captures.
 	artH := titleY + titleH + 18
 
 	// Buttons: the main one takes the whole width and the rest share rows.
@@ -650,7 +647,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	ns.Unlock()
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
 
-	drawDetailBanner(hdc, backdrop, panelX, panelW, bannerH, scroll)
+	drawDetailBanner(hdc, backdrop, panelX, top-scroll, bannerW, bannerH)
 	const single = dtSingleLine | dtVCenter | dtEndEllipsis
 	if logo != nil {
 		y := titleY - scroll

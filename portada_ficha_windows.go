@@ -104,7 +104,7 @@ func decodeLogo(raw []byte) *gameBitmap {
 		}
 	}
 	w, h := right-left, bottom-top
-	if w < 30 || h < 10 || solid*100 > w*h*90 {
+	if w < 30 || h < 10 || solid*100 > cfg.Width*cfg.Height*96 {
 		return nil
 	}
 	bmp := &gameBitmap{version: artworkVersion.Add(1), width: w, height: h, pixels: make([]byte, w*h*4)}
@@ -114,31 +114,93 @@ func decodeLogo(raw []byte) *gameBitmap {
 	return bmp
 }
 
-// logoHidden is the part of the logo that would vanish on black or on white.
-func logoHidden(logo *gameBitmap, light bool) float64 {
-	base := 5.0
-	if light {
-		base = 252
-	}
+// logoHidden is the part of some pixels that would vanish on black or white.
+// Vivid colours never do, whatever their brightness.
+func logoHidden(pixels []byte, places []int, light bool) float64 {
 	lost, total := 0.0, 0.0
-	for i := 0; i < len(logo.pixels); i += 4 {
-		p := logo.pixels[i : i+4]
+	for _, i := range places {
+		p := pixels[i : i+4]
 		total += float64(p[3])
-		if math.Abs(0.3*float64(p[0])+0.59*float64(p[1])+0.11*float64(p[2])-base) < 75 {
+		if light && min(int(p[0]), min(int(p[1]), int(p[2]))) > 175 || !light && max(int(p[0]), max(int(p[1]), int(p[2]))) < 85 {
 			lost += float64(p[3])
 		}
 	}
 	return lost / math.Max(1, total)
 }
 
-// logoShade chooses what goes behind the logo, which always keeps its own
-// colours: the shade of the theme, or the opposite one if it reads better.
-func logoShade(logo *gameBitmap, light bool) (shade, readable bool) {
-	own, other := logoHidden(logo, light), logoHidden(logo, !light)
-	if own >= 0.4 && other < own {
-		light, own = !light, other
+// logoPieces separates the letters and figures that do not touch each other.
+// Every piece is a list of positions inside the pixels.
+func logoPieces(logo *gameBitmap) [][]int {
+	seen := make([]bool, logo.width*logo.height)
+	var pieces [][]int
+	for start := range seen {
+		if seen[start] || logo.pixels[start*4+3] < 24 {
+			continue
+		}
+		seen[start] = true
+		piece := []int{start * 4}
+		for n := 0; n < len(piece); n++ {
+			at := piece[n] / 4
+			x, y := at%logo.width, at/logo.width
+			for _, d := range [4][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}} {
+				nx, ny := x+d[0], y+d[1]
+				if nx < 0 || ny < 0 || nx >= logo.width || ny >= logo.height {
+					continue
+				}
+				if next := ny*logo.width + nx; !seen[next] && logo.pixels[next*4+3] >= 24 {
+					seen[next] = true
+					piece = append(piece, next*4)
+				}
+			}
+		}
+		pieces = append(pieces, piece)
 	}
-	return light, own < 0.6
+	return pieces
+}
+
+// logoForTheme changes what nobody could see over the page. The greys of a
+// logo in black or white are inverted, as publishers do in their two versions.
+// In the others, only the letters that would vanish change.
+func logoForTheme(logo *gameBitmap, light bool) *gameBitmap {
+	pixels := append([]byte(nil), logo.pixels...)
+	target, changed := 255.0, false
+	if light {
+		target = 0
+	}
+	recolour := func(piece []int, colours bool) {
+		changed = true
+		for _, i := range piece {
+			p := pixels[i : i+4]
+			high, low := max(int(p[0]), max(int(p[1]), int(p[2]))), min(int(p[0]), min(int(p[1]), int(p[2])))
+			colour := smoothstep((float64(high-low)/float64(max(1, high)) - 0.15) / 0.35)
+			for k := range 3 {
+				moved := float64(p[k])
+				if colours {
+					moved = moved*0.45 + target*0.55
+				}
+				p[k] = byte(float64(255-p[k])*(1-colour) + moved*colour)
+			}
+		}
+	}
+	pieces := logoPieces(logo)
+	var whole []int
+	for _, piece := range pieces {
+		whole = append(whole, piece...)
+	}
+	if logoHidden(pixels, whole, light) >= 0.6 {
+		recolour(whole, false)
+	}
+	for _, piece := range pieces {
+		if logoHidden(pixels, piece, light) >= 0.85 { // Less is an outline around visible letters.
+			recolour(piece, true)
+		}
+	}
+	if !changed {
+		return logo
+	}
+	out := *logo
+	out.pixels = pixels
+	return &out
 }
 
 // logoSize gives wide and square logos a similar presence.
@@ -157,24 +219,19 @@ type logoKey struct {
 var detailLogo struct {
 	surface *glassSurface
 	key     logoKey
-	light   bool // Shade that goes behind it.
 }
 
 // detailLogoSurface returns the logo ready to be blended, already reduced by
 // averaging: AlphaBlend alone would leave jagged letters.
-func detailLogoSurface(source *gameBitmap, maxWidth, maxHeight int) (*glassSurface, bool) {
+func detailLogoSurface(source *gameBitmap, maxWidth, maxHeight int) *glassSurface {
 	w, h := logoSize(source.width, source.height, maxWidth, maxHeight)
 	key := logoKey{source.version, w, vaultPrefs.Light}
 	if detailLogo.key == key {
-		return detailLogo.surface, detailLogo.light
+		return detailLogo.surface
 	}
 	detailLogo.surface.close()
 	detailLogo.surface, detailLogo.key = nil, key
-	light, readable := logoShade(source, vaultPrefs.Light)
-	detailLogo.light = light
-	if !readable {
-		return nil, light
-	}
+	source = logoForTheme(source, vaultPrefs.Light)
 	pixels := make([]byte, w*h*4)
 	const sub = 4
 	for y := 0; y < h; y++ {
@@ -198,7 +255,7 @@ func detailLogoSurface(source *gameBitmap, maxWidth, maxHeight int) (*glassSurfa
 		}
 	}
 	detailLogo.surface = makeGlassSurface(w, h, pixels)
-	return detailLogo.surface, light
+	return detailLogo.surface
 }
 
 // ---- Backdrop -------------------------------------------------------------
@@ -280,14 +337,24 @@ func bannerHeight(bmp *gameBitmap, w, limit int) int {
 	return max(1, min(limit, w*bmp.height/bmp.width))
 }
 
+// cornerCover is the visible part of a pixel next to a rounded upper corner.
+func cornerCover(x, y, w, radius int) float64 {
+	x = min(x, w-1-x)
+	if x >= radius || y >= radius {
+		return 1
+	}
+	r := float64(radius)
+	return math.Max(0, math.Min(1, r+0.5-math.Hypot(r-float64(x)-0.5, r-float64(y)-0.5)))
+}
+
 // bannerFade is how much of the artwork has vanished at a height from 0 to 1:
 // nothing at the top, everything at the end.
 func bannerFade(y float64) float64 { return smoothstep((y - 0.35) / 0.65) }
 
-// drawDetailBanner shows the artwork at the top of the side panel, from edge
-// to edge and with its own colours, melting downwards into the page.
-func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
-	if bmp == nil || scroll >= h || w < 1 || h < 1 {
+// drawDetailBanner shows the whole artwork over the side panel, framed like the
+// captures at its left and melting downwards into the page.
+func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, top, w, h int) {
+	if bmp == nil || top <= -h || w < 1 || h < 1 {
 		return
 	}
 	key := backdropKey{version: bmp.version, w: w, h: h}
@@ -302,12 +369,11 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
 		}
 		scaleBand(s, bmp, 0, (bmp.height-sh)*35/100, bmp.width, sh)
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(s.bits)), w*h*4)
-		side := float64(w) * 0.07 // No hard edge against the captures.
 		for y := 0; y < h; y++ {
 			shown := 1 - bannerFade(float64(y+1)/float64(h))
 			for x := 0; x < w; x++ {
 				i := (y*w + x) * 4
-				alpha := shown * smoothstep(float64(x)/side)
+				alpha := shown * cornerCover(x, y, w, 8)
 				if alpha < 1 {
 					noise := float64((x*7+y*13)&15) / 16 // Avoids visible steps.
 					limit := math.Floor(255 * alpha)
@@ -321,7 +387,7 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
 		detailBackdrop.surface.close()
 		detailBackdrop.surface, detailBackdrop.key = s, key
 	}
-	glassBlend(hdc, rect{int32(left), int32(-scroll), int32(left + w), int32(h - scroll)}, detailBackdrop.surface, 255)
+	glassBlend(hdc, rect{int32(left), int32(top), int32(left + w), int32(top + h)}, detailBackdrop.surface, 255)
 }
 
 // ---- Main capture ---------------------------------------------------------

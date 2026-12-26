@@ -29,7 +29,7 @@ type shelfArt struct {
 }
 
 // Raised when a new picture is added, so saved entries are looked up again.
-const shelfArtVersion = 3
+const shelfArtVersion = 4
 
 var shelfArtwork = struct {
 	sync.Mutex
@@ -51,6 +51,9 @@ func (a shelfArt) fresh(now time.Time) bool {
 	}
 	if a.Portrait == "" {
 		return now.Sub(a.Checked) < 24*time.Hour
+	}
+	if a.Logo == "" {
+		return now.Sub(a.Checked) < 6*time.Hour // Nearly every game has one.
 	}
 	return now.Sub(a.Checked) < 14*24*time.Hour
 }
@@ -106,6 +109,9 @@ func findShelfArt(key, name, appID string) {
 		s.retry[key] = time.Now().Add(5 * time.Minute)
 	} else {
 		found.Checked, found.Version = time.Now(), shelfArtVersion
+		if found.Logo == "" {
+			found.Logo = s.games[key].Logo // One failed answer does not lose it.
+		}
 		s.games[key] = found
 		if raw, err := json.Marshal(s.games); err == nil {
 			_ = writeArtworkCache(shelfArtPath(), raw)
@@ -117,40 +123,29 @@ func findShelfArt(key, name, appID string) {
 	}
 }
 
-// Titles that the store search no longer returns, or returns with another name.
+// Titles that the store search no longer returns, or that have another name.
 var hiddenStoreIDs = map[string]string{
-	"rocketleague": "252950", "fallguys": "1097150", "hitman3": "1659040",
+	"rocketleague": "252950", "fallguys": "1097150", "hitman3": "1659040", "eldengring": "1245620", "assassinsscreed4blackflag": "242050",
+	"assassinscreed4blackflag": "242050", "grandthefautovenchanced": "3240220", "grandtheftautov": "271590", "grandtheftautovlegacy": "271590",
+	"uebs2": "1468720", "beamng": "284160", "fireworksmania": "1079260", "lossims4": "1222670",
 }
 
 func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
+	art, err := lookupSteamArt(ctx, name, appID)
+	if art.Logo == "" && err == nil {
+		art.Logo = lookupOtherLogo(ctx, name)
+	}
+	return art, err
+}
+
+func lookupSteamArt(ctx context.Context, name, appID string) (shelfArt, error) {
 	if appID == "" {
 		appID = hiddenStoreIDs[strings.ReplaceAll(normalizedGameTitle(name), " ", "")]
 	}
 	if appID == "" {
-		data, err := catalogReadRetry(ctx, "https://store.steampowered.com/api/storesearch/?term="+url.QueryEscape(cleanGameTitle(name))+"&l=spanish&cc=es")
-		if err != nil {
+		var err error
+		if appID, err = searchStoreID(ctx, name); err != nil {
 			return shelfArt{}, err
-		}
-		var result struct {
-			Items []struct {
-				ID   int
-				Name string
-			}
-		}
-		if err := json.Unmarshal(data, &result); err != nil {
-			return shelfArt{}, err
-		}
-		// Prefer the exact title over accepted variations such as subtitles.
-		for _, exact := range []bool{true, false} {
-			for _, item := range result.Items {
-				same := sameStoreGameTitle(name, item.Name)
-				if exact {
-					same = normalizedGameTitle(name) == normalizedGameTitle(item.Name)
-				}
-				if same && appID == "" {
-					appID = strconv.Itoa(item.ID)
-				}
-			}
 		}
 		if appID == "" {
 			return shelfArt{}, nil // Not on Steam: a confirmed answer.
@@ -168,10 +163,7 @@ func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
 	data, err := catalogReadRetry(ctx, "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="+url.QueryEscape(string(query)))
 	if err == nil {
 		if art := parseShelfAssets(data); art.Portrait != "" || art.Wide != "" {
-			logo := "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/" + appID + "/logo.png"
-			if _, missing := catalogRead(ctx, logo); missing == nil {
-				art.Logo = logo
-			}
+			art.Logo = steamLogo(ctx, appID)
 			return art, nil
 		}
 	}
@@ -180,7 +172,7 @@ func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
 	if _, probe := catalogRead(ctx, base+"library_600x900.jpg"); probe != nil {
 		return shelfArt{}, err
 	}
-	return shelfArt{Portrait: base + "library_600x900.jpg", Wide: base + "capsule_616x353.jpg", Hero: base + "library_hero.jpg"}, nil
+	return shelfArt{Portrait: base + "library_600x900.jpg", Wide: base + "capsule_616x353.jpg", Hero: base + "library_hero.jpg", Logo: steamLogo(ctx, appID)}, nil
 }
 
 func parseShelfAssets(data []byte) shelfArt {

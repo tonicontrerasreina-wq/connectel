@@ -37,22 +37,37 @@ func TestLogoIsTrimmedAndVisibleInBothThemes(t *testing.T) {
 	if white == nil || white.width > 151 || white.height != 30 {
 		t.Fatalf("unexpected logo: %+v", white)
 	}
-	for _, light := range []bool{false, true} {
-		if shade, ok := logoShade(white, light); shade || !ok {
-			t.Fatal("a white logo needs a black shade in both themes")
-		}
+	if logoForTheme(white, false) != white || logoForTheme(white, true).pixels[0] > 50 {
+		t.Fatal("a white logo turns black over a light page only")
 	}
 	black := decodeLogo(testLogo(t, color.NRGBA{0, 0, 0, 255}, image.Rect(20, 30, 171, 60)))
-	for _, light := range []bool{false, true} {
-		if shade, ok := logoShade(black, light); !shade || !ok {
-			t.Fatal("a black logo needs a white shade in both themes")
-		}
+	at := func(logo *gameBitmap) color.NRGBA {
+		p := logo.pixels // The first pixel is part of a trimmed logo.
+		return color.NRGBA{p[0], p[1], p[2], p[3]}
+	}
+	if logoForTheme(black, true) != black || at(logoForTheme(black, false)).R < 200 {
+		t.Fatal("a black logo turns white over a dark page only")
 	}
 	red := decodeLogo(testLogo(t, color.NRGBA{230, 90, 60, 255}, image.Rect(20, 30, 171, 60)))
 	for _, light := range []bool{false, true} {
-		if shade, ok := logoShade(red, light); shade != light || !ok {
-			t.Fatal("a logo that reads well follows the theme")
+		if logoForTheme(red, light) != red {
+			t.Fatal("a logo that reads well keeps its colours")
 		}
+	}
+	navy := decodeLogo(testLogo(t, color.NRGBA{10, 10, 70, 255}, image.Rect(20, 30, 171, 60)))
+	if c := at(logoForTheme(navy, false)); c.R < 100 || c.B <= c.R {
+		t.Fatalf("a dark blue logo gets lighter and stays blue: %v", c)
+	}
+	// Two words: the black one changes over a dark page, the red one does not.
+	mixed := &gameBitmap{width: 40, height: 10, pixels: make([]byte, 40*10*4)}
+	for y := range 10 {
+		for x := range 18 {
+			copy(mixed.pixels[(y*40+x)*4:], []byte{0, 0, 0, 255})
+			copy(mixed.pixels[(y*40+x+22)*4:], []byte{230, 40, 40, 255})
+		}
+	}
+	if got := logoForTheme(mixed, false).pixels; got[0] < 200 || got[22*4] != 230 || got[22*4+1] != 40 {
+		t.Fatal(got[:4], got[22*4:22*4+4])
 	}
 	if decodeLogo(testLogo(t, color.NRGBA{200, 40, 40, 255}, image.Rect(0, 0, 200, 100))) != nil || decodeLogo([]byte("no")) != nil {
 		t.Fatal("a picture with a background is not a logo")
@@ -84,7 +99,7 @@ func TestBannerShowsTheWholeArtwork(t *testing.T) {
 		if target == nil {
 			t.Fatal("could not create graphics surface")
 		}
-		drawDetailBanner(target.dc, bmp, 0, w, h, 0)
+		drawDetailBanner(target.dc, bmp, 0, 0, w, h)
 		pGdiFlush.Call()
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(target.bits)), w*h*4)
 		for x, want := range map[int][]byte{120: {10, 220, 10}, 480: {200, 120, 40}, 950: {10, 10, 220}} {
@@ -93,9 +108,9 @@ func TestBannerShowsTheWholeArtwork(t *testing.T) {
 			}
 		}
 		// The new surface is empty, so what vanishes is black here.
-		for name, at := range map[string]int{"end": (h-1)*w + 480, "side": 20 * w} {
+		for name, at := range map[string]int{"end": (h-1)*w + 480, "corner": 0} {
 			if got := pixels[at*4:][:3]; !bytes.Equal(got, []byte{0, 0, 0}) {
-				t.Errorf("width %d: the %s does not melt: %v", width, name, got)
+				t.Errorf("width %d: the %s is not transparent: %v", width, name, got)
 			}
 		}
 		target.close()
