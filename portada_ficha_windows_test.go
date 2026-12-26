@@ -70,7 +70,7 @@ func TestBannerShowsTheWholeArtwork(t *testing.T) {
 		bmp := &gameBitmap{version: artworkVersion.Add(1), width: width, height: width * 620 / 1920}
 		bmp.pixels = bytes.Repeat([]byte{200, 120, 40, 255}, bmp.width*bmp.height)
 		for y := 0; y < bmp.height; y++ {
-			for x := 0; x < width/20; x++ {
+			for x := 0; x < width/6; x++ {
 				copy(bmp.pixels[(y*width+x)*4:], []byte{10, 220, 10})
 				copy(bmp.pixels[(y*width+width-1-x)*4:], []byte{10, 10, 220})
 			}
@@ -87,14 +87,16 @@ func TestBannerShowsTheWholeArtwork(t *testing.T) {
 		drawDetailBanner(target.dc, bmp, 0, w, h, 0)
 		pGdiFlush.Call()
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(target.bits)), w*h*4)
-		for x, want := range map[int][]byte{10: {10, 220, 10}, 480: {200, 120, 40}, 950: {10, 10, 220}} {
+		for x, want := range map[int][]byte{120: {10, 220, 10}, 480: {200, 120, 40}, 950: {10, 10, 220}} {
 			if got := pixels[(20*w+x)*4:][:3]; !bytes.Equal(got, want) {
 				t.Errorf("width %d, x %d: got %v want %v", width, x, got, want)
 			}
 		}
-		panel := []byte{byte(cPanel >> 16), byte(cPanel >> 8), byte(cPanel)}
-		if got := pixels[((h-1)*w+480)*4:][:3]; !bytes.Equal(got, panel) {
-			t.Errorf("width %d: the end is %v, not the panel %v", width, got, panel)
+		// The new surface is empty, so what vanishes is black here.
+		for name, at := range map[string]int{"end": (h-1)*w + 480, "side": 20 * w} {
+			if got := pixels[at*4:][:3]; !bytes.Equal(got, []byte{0, 0, 0}) {
+				t.Errorf("width %d: the %s does not melt: %v", width, name, got)
+			}
 		}
 		target.close()
 	}

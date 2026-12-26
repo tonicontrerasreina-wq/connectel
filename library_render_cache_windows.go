@@ -216,7 +216,7 @@ func shouldStretchCover(imageW, imageH, frameW, frameH int) bool {
 // the same exact normalized title when the current cover loses much of its art.
 func cardGameCover(g gameFolder, w, h int) string {
 	target := gameCover(g)
-	if w <= 0 || h <= 0 || chosenCover(g) != "" {
+	if w <= 0 || h <= 0 {
 		return target
 	}
 	var bmp *gameBitmap

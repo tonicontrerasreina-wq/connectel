@@ -300,35 +300,3 @@ func chooseOwnGame() {
 		askOwnGameName(game)
 	}
 }
-
-// ---- Cover chosen from the captures ----------------------------------------
-
-func chosenCover(g gameFolder) string {
-	if len(vaultPrefs.Covers) == 0 {
-		return ""
-	}
-	return vaultPrefs.Covers[gameGroupingKey(g)]
-}
-
-// toggleCover uses a capture as the cover of the game, or goes back to the
-// original one when it was already chosen.
-func toggleCover(g gameFolder, picture string) {
-	keys := keysOfGame(gameGroupingKey(g))
-	next := vaultPrefs
-	next.Covers = map[string]string{}
-	for key, value := range vaultPrefs.Covers {
-		next.Covers[key] = value
-	}
-	message := "Portada restaurada"
-	if chosenCover(g) == picture {
-		for _, key := range keys {
-			delete(next.Covers, key)
-		}
-	} else {
-		message = "Esta imagen es ahora la portada del juego"
-		for _, key := range keys {
-			next.Covers[key] = picture
-		}
-	}
-	saveLibraryLists(next, message)
-}

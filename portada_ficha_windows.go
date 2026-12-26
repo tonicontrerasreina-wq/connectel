@@ -207,7 +207,6 @@ type backdropKey struct {
 	version uint64
 	w, h    int
 	radius  int
-	panel   uintptr
 }
 
 var detailBackdrop struct {
@@ -281,17 +280,17 @@ func bannerHeight(bmp *gameBitmap, w, limit int) int {
 	return max(1, min(limit, w*bmp.height/bmp.width))
 }
 
-// bannerFade is how much of the panel covers the artwork at a height from 0
-// to 1: nothing at the top, everything at the end.
+// bannerFade is how much of the artwork has vanished at a height from 0 to 1:
+// nothing at the top, everything at the end.
 func bannerFade(y float64) float64 { return smoothstep((y - 0.35) / 0.65) }
 
 // drawDetailBanner shows the artwork at the top of the side panel, from edge
-// to edge and with its own colours, melting downwards into the panel.
+// to edge and with its own colours, melting downwards into the page.
 func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
 	if bmp == nil || scroll >= h || w < 1 || h < 1 {
 		return
 	}
-	key := backdropKey{version: bmp.version, w: w, h: h, panel: cPanel}
+	key := backdropKey{version: bmp.version, w: w, h: h}
 	if detailBackdrop.surface == nil || detailBackdrop.key != key {
 		s := makeGlassSurface(w, h, nil)
 		if s == nil {
@@ -303,18 +302,20 @@ func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
 		}
 		scaleBand(s, bmp, 0, (bmp.height-sh)*35/100, bmp.width, sh)
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(s.bits)), w*h*4)
-		panel := [3]float64{float64(cPanel >> 16 & 255), float64(cPanel >> 8 & 255), float64(cPanel & 255)} // BGR
+		side := float64(w) * 0.07 // No hard edge against the captures.
 		for y := 0; y < h; y++ {
-			end := bannerFade(float64(y+1) / float64(h))
+			shown := 1 - bannerFade(float64(y+1)/float64(h))
 			for x := 0; x < w; x++ {
 				i := (y*w + x) * 4
-				if end > 0 {
-					noise := float64((x*7+y*13)&15) / 16 * (1 - end) // Avoids visible steps.
+				alpha := shown * smoothstep(float64(x)/side)
+				if alpha < 1 {
+					noise := float64((x*7+y*13)&15) / 16 // Avoids visible steps.
+					limit := math.Floor(255 * alpha)
 					for k := 0; k < 3; k++ {
-						pixels[i+k] = byte(math.Min(255, panel[k]*end+float64(pixels[i+k])*(1-end)+noise))
+						pixels[i+k] = byte(math.Min(limit, float64(pixels[i+k])*alpha+noise))
 					}
 				}
-				pixels[i+3] = 255
+				pixels[i+3] = byte(255 * alpha)
 			}
 		}
 		detailBackdrop.surface.close()

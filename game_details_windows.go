@@ -274,8 +274,6 @@ func handleDetailClick(x, y int, dbl bool) {
 				go loadGameFiles(g.Name, true)
 			case "own_forget":
 				forgetOwnGame(g)
-			case "cover":
-				toggleCover(g, hit.Text)
 			case "install", "play", "uninstall":
 				if g.Source == localSource {
 					playOwnGame(g)
@@ -296,10 +294,6 @@ func handleDetailClick(x, y int, dbl bool) {
 			return
 		}
 	}
-}
-func detailButton(hdc uintptr, r rect, label, key string, accent bool) {
-	drawButton(hdc, r, label, accent)
-	detailHits = append(detailHits, hitRect{R: r, Key: key})
 }
 // detailAction is a button of the game page. Without a key it only informs.
 type detailAction struct {
@@ -632,7 +626,10 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	const infoValueX = 118
 	infoRowH := make([]int, len(info))
 	infoY := artH + summaryH + buttonsH + 12 + factsH + 20
-	panelEnd := infoY + 16 + 44 // Source or retry.
+	panelEnd := infoY + 16
+	if m.SourceURL != "" || ready && (m.Description == "" || len(pictures) < 2) {
+		panelEnd += 44 // Source or retry.
+	}
 	for i, fact := range info {
 		infoRowH[i] = max(20, measureText(hdc, fact.value, infoW-infoValueX, fontBody)) + 8
 		panelEnd += infoRowH[i]
@@ -641,7 +638,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	bodyEnd := max(panelEnd+20, galleryEnd+20)
 	recRows := (len(recommendations) + recColumns - 1) / recColumns
 	contentH := bodyEnd - 20 - top
-	recommendationsY := max(h, bodyEnd) + 8
+	recommendationsY := bodyEnd + 6 // Right under the captures.
 	if len(recommendations) > 0 {
 		contentH = recommendationsY - top + 42 + recRows*(gameCardHeight+16)
 	}
@@ -653,10 +650,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	ns.Unlock()
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
 
-	panelBottom := int32(min(h, recommendationsY-8-scroll))
-	fill(hdc, rect{int32(panelX), 0, int32(w), panelBottom}, cPanel)
 	drawDetailBanner(hdc, backdrop, panelX, panelW, bannerH, scroll)
-	fill(hdc, rect{int32(panelX), 0, int32(panelX + 1), panelBottom}, cLine)
 	const single = dtSingleLine | dtVCenter | dtEndEllipsis
 	if logo != nil {
 		y := titleY - scroll
@@ -667,11 +661,14 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			text(hdc, value, rect{int32(infoX), int32(y), int32(infoX + titleW), int32(y + titleLine)}, titleFont, cText, single)
 		}
 	}
-	detailButton(hdc, rect{28, 20, 164, 58}, "← Biblioteca", "back", false)
+	// The page scrolls up to the edge of the window and this button floats
+	// over it: painted last, but the first one to receive a click.
+	back := rect{28, 20, 164, 58}
+	detailHits = append(detailHits, hitRect{R: back, Key: "back"})
 	hit := func(r rect, key, value string, id int) {
-		detailHits = append(detailHits, hitRect{R: visibleCardRect(r, top, bottom), Key: key, Text: value, ID: int64(id)})
+		detailHits = append(detailHits, hitRect{R: visibleCardRect(r, 0, h), Key: key, Text: value, ID: int64(id)})
 	}
-	drawScrollableLayer(hdc, rect{0, top, int32(w), int32(bottom)}, func() {
+	drawScrollableLayer(hdc, rect{0, 0, int32(w), int32(h)}, func() {
 		// Panel: description, buttons and facts.
 		y := artH - scroll
 		if summary != "" {
@@ -718,7 +715,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		}
 		if m.SourceURL != "" {
 			r := rect{int32(infoX), int32(y + 4), int32(infoX) + detailInlineWidth(hdc, m.Source, fontSmall) + 2, int32(y + 34)}
-			text(hdc, m.Source, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, top, bottom))), dtSingleLine|dtVCenter)
+			text(hdc, m.Source, r, fontSmall, glassMix(cMuted, cAccent2, glassHoverLevel(visibleCardRect(r, 0, h))), dtSingleLine|dtVCenter)
 			hit(r, "source", m.SourceURL, 0)
 		} else if ready && (m.Description == "" || len(pictures) < 2) {
 			r := rect{int32(infoX), int32(y + 4), int32(infoX + 180), int32(y + 42)}
@@ -756,25 +753,12 @@ func drawGameDetails(hdc uintptr, w, h int) {
 				text(hdc, label, picture, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)
 			}
 		}
-		if bmp := getArtwork(target); bmp != nil && gameGroupingKey(g) != "" && (target != m.Cover || chosenCover(g) != "") {
-			label := "Usar como portada"
-			if chosenCover(g) == target {
-				label = "✓ Es la portada"
-			}
-			pill := rect{picture.Right - 14 - int32(textWidth(hdc, translateUI(label), fontSmall)+32), picture.Top + 14, picture.Right - 14, picture.Top + 46}
-			visible := visibleCardRect(pill, top, bottom)
-			if visible.Bottom-visible.Top == pill.Bottom-pill.Top {
-				roundFill(hdc, pill, glassMix(rgb(20, 24, 38), cAction, cachedHoverLevel(glassHoverLevel(pill))), 32)
-				text(hdc, label, pill, fontSmall, rgb(255, 255, 255), dtCenter|dtVCenter|dtSingleLine)
-				hit(pill, "cover", target, 0)
-			}
-		}
 		if count := len(pictures); count > 1 {
 			cy := (picture.Top + picture.Bottom) / 2
 			previous := rect{picture.Left + 14, cy - 27, picture.Left + 68, cy + 27}
 			next := rect{picture.Right - 68, cy - 27, picture.Right - 14, cy + 27}
-			drawGalleryArrow(hdc, visibleCardRect(previous, top, bottom), "◀")
-			drawGalleryArrow(hdc, visibleCardRect(next, top, bottom), "▶")
+			drawGalleryArrow(hdc, visibleCardRect(previous, 0, h), "◀")
+			drawGalleryArrow(hdc, visibleCardRect(next, 0, h), "▶")
 			hit(previous, "image_previous", "", (detailImage+count-1)%count)
 			hit(next, "image_next", "", (detailImage+1)%count)
 			strip := perRow * rows
@@ -805,7 +789,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			cx := left + (i%recColumns)*(homeCardWidth+gap)
 			cy := y + 42 + row*(gameCardHeight+16)
 			card := rect{int32(cx), int32(cy), int32(cx + homeCardWidth), int32(cy + gameCardHeight)}
-			if card.Bottom < 74 || int(card.Top) > bottom+4 {
+			if card.Bottom < 0 || int(card.Top) > h {
 				continue
 			}
 			group := groupedFolder{gameFolder: candidate, Variants: []gameFolder{candidate}, LocalPlay: localFiles(candidate).play}
@@ -820,16 +804,15 @@ func drawGameDetails(hdc uintptr, w, h int) {
 				drawQuietActionButton(hdc, button, "Descargar")
 			}
 			activeCardBounds, activeCardLevel = rect{}, 0
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(button, top, bottom), Key: action, Text: candidate.Name, SourceID: candidate.Source})
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(card, top, bottom), Key: "recommendation", Text: candidate.Name, SourceID: candidate.Source})
+			detailHits = append(detailHits, hitRect{R: visibleCardRect(button, 0, h), Key: action, Text: candidate.Name, SourceID: candidate.Source})
+			detailHits = append(detailHits, hitRect{R: visibleCardRect(card, 0, h), Key: "recommendation", Text: candidate.Name, SourceID: candidate.Source})
 		}
 	})
+	roundFill(hdc, back, cPanel, 18)
+	drawButton(hdc, back, "← Biblioteca", false)
 }
 
 func gameCover(g gameFolder) string {
-	if chosen := chosenCover(g); chosen != "" {
-		return chosen
-	}
 	if restored := restoredCoverURL(g.Name); restored != "" {
 		return restored
 	}

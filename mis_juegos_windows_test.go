@@ -63,7 +63,7 @@ func TestShortcutsLeadToTheGame(t *testing.T) {
 	}
 }
 
-func TestOwnGamesAndChosenCovers(t *testing.T) {
+func TestOwnGames(t *testing.T) {
 	games := []gameFolder{{Name: "PEAK", Source: "steam", SourceID: "2"}, {Name: "Portal", Source: "telegram", FileCount: 1}}
 	withLists(t, games)
 	addOwnGame(ownGame{"Mi Juego", `C:\Mis cosas\MiJuego.exe`})
@@ -78,14 +78,6 @@ func TestOwnGamesAndChosenCovers(t *testing.T) {
 	}
 	if visible, menu := providerCardActions(cards[0].game.gameFolder); actionLabels(visible) != "Jugar|" || actionLabels(menu) != "Quitar de Connectel|" {
 		t.Fatal(actionLabels(visible), actionLabels(menu))
-	}
-	toggleCover(games[0], "https://example.com/a.jpg")
-	if gameCover(games[0]) != "https://example.com/a.jpg" || cardGameCover(games[0], 240, 138) != "https://example.com/a.jpg" {
-		t.Fatal(gameCover(games[0]))
-	}
-	toggleCover(games[0], "https://example.com/a.jpg")
-	if chosenCover(games[0]) != "" {
-		t.Fatal("choosing it again restores the original")
 	}
 }
 

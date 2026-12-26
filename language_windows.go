@@ -12,7 +12,7 @@ import (
 var metadataEnglish atomic.Bool
 
 var englishUI = strings.NewReplacer(
-	"Mi PC", "My PC", "Juegos de mi PC", "Games on my PC", "Añadir un juego de mi PC", "Add a game from my PC", "Quitar de Connectel", "Remove from Connectel", "Nombre del juego", "Name of the game", "Usar como portada", "Use as cover", "✓ Es la portada", "✓ Current cover",
+	"Mi PC", "My PC", "Juegos de mi PC", "Games on my PC", "Añadir un juego de mi PC", "Add a game from my PC", "Quitar de Connectel", "Remove from Connectel", "Nombre del juego", "Name of the game",
 	"Favoritos", "Favourites", "☆ Favorito", "☆ Favourite", "★ En favoritos", "★ Favourite", "Colecciones", "Collections", "Juegos ocultos", "Hidden games", "Añadir a favoritos", "Add to favourites", "Quitar de favoritos", "Remove from favourites", "Ocultar juego", "Hide game", "Volver a mostrar", "Show again", "Nueva colección", "New collection", "Cambiar el nombre", "Rename", "Eliminar esta colección", "Delete this collection", "Atajos de teclado", "Keyboard shortcuts",
 	"Selecciona una plataforma para conectarla o consultar sus pasos.", "Choose a platform to connect it or see setup instructions.",
 	"Configura Connectel", "Set up Connectel",

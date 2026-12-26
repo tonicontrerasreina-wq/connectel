@@ -288,7 +288,7 @@ func pickShelfGame(key string) {
 func shelfCoverSurface(key string, game groupedFolder, w int) (*glassSurface, uint64, string) {
 	target := groupedCardCover(game, w, shelfHeight)
 	// The large capsule replaces the small store header once it is ready.
-	if wide := gameShelfArt(game).Wide; wide != "" && chosenCover(game.gameFolder) == "" && getArtwork(wide) != nil {
+	if wide := gameShelfArt(game).Wide; wide != "" && getArtwork(wide) != nil {
 		target = wide
 	}
 	version := bitmapVersion(getArtwork(target))
@@ -387,9 +387,6 @@ func shelfStatus(card cachedCardActions) string {
 // spineArtwork prefers the panoramic artwork, which carries no logo under the
 // title. Without it, the box art or the sharpest landscape cover.
 func spineArtwork(game groupedFolder) (bmp *gameBitmap, clean bool) {
-	if chosen := chosenCover(game.gameFolder); chosen != "" {
-		return getArtwork(chosen), true
-	}
 	art := gameShelfArt(game)
 	if art.Hero != "" {
 		if bmp := spineHero(art.Hero); bmp != nil {
@@ -423,28 +420,64 @@ func fadeTop(pixels []byte, w, h, rows int) {
 	}
 }
 
-// spineBand is the solid strip that keeps the title away from cover logos.
+// spineBand is where the title goes: covers, which carry their own logo, start
+// after it and melt into their blurred colours.
 const spineBand = 38
 
 func drawSpineArtwork(hdc uintptr, w int, game groupedFolder, bmp *gameBitmap, clean bool) {
 	all := rect{0, 0, int32(w), shelfHeight}
-	if bmp == nil {
+	switch {
+	case bmp == nil:
 		drawPlaceholderCover(hdc, all, game.Name, game.Source, false)
-	} else if clean {
+	case clean:
 		drawSpineLabel(hdc, all, bmp, spineHeroHeight)
+	default:
+		drawSpineCover(hdc, w, bmp)
 	}
+	glassBlend(hdc, all, shadeTile("edge"), 255)
 	if bmp == nil || clean {
-		glassBlend(hdc, all, shadeTile("edge"), 255)
 		glassBlend(hdc, all, shadeTile("foot"), 255)
-		return
 	}
+}
+
+func drawSpineCover(hdc uintptr, w int, bmp *gameBitmap) {
+	all := rect{0, 0, int32(w), shelfHeight}
 	fill(hdc, all, glassMix(rgb(8, 10, 18), artworkAccent(bmp), 0.3))
-	picture := rect{spineBand, 0, int32(w), shelfHeight}
-	if bmp.width <= bmp.height {
-		drawFocusedArtwork(hdc, picture, bmp)
+	if bmp.frosted != nil {
+		drawFocusedArtwork(hdc, all, bmp.frosted)
+	}
+	const start, melt = spineBand - 14, 34
+	pw := w - start
+	picture := makeGlassSurface(pw, shelfHeight, nil)
+	if picture == nil {
 		return
 	}
-	drawSpineLabel(hdc, picture, bmp, (w-spineBand)*17/10)
+	defer picture.close()
+	area := rect{0, 0, int32(pw), shelfHeight}
+	if bmp.width <= bmp.height {
+		drawFocusedArtwork(picture.dc, area, bmp)
+	} else {
+		drawSpineLabel(picture.dc, area, bmp, pw*17/10)
+	}
+	pGdiFlush.Call()
+	fadeLeft(unsafe.Slice((*byte)(unsafe.Pointer(picture.bits)), pw*shelfHeight*4), pw, shelfHeight, melt)
+	glassBlend(hdc, rect{start, 0, int32(w), shelfHeight}, picture, 255)
+}
+
+// fadeLeft makes the first columns gradually transparent (premultiplied alpha).
+func fadeLeft(pixels []byte, w, h, columns int) {
+	for x := 0; x < w; x++ {
+		alpha := 255
+		if x < columns {
+			alpha = int(255 * smoothstep(float64(x)/float64(columns)))
+		}
+		for i := x * 4; i < w*h*4; i += w * 4 {
+			for c := 0; c < 3; c++ {
+				pixels[i+c] = byte(int(pixels[i+c]) * alpha / 255)
+			}
+			pixels[i+3] = byte(alpha)
+		}
+	}
 }
 
 // drawSpineLabel sets the most recognisable part of a landscape picture, sharp,

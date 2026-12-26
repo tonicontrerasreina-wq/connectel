@@ -39,7 +39,6 @@ type vaultPreferences struct {
 	Hidden                  []string                     `json:"hidden,omitempty"`
 	Collections             []gameCollection             `json:"collections,omitempty"`
 	OwnGames                []ownGame                    `json:"own_games,omitempty"`
-	Covers                  map[string]string            `json:"covers,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
