@@ -206,8 +206,7 @@ func detailLogoSurface(source *gameBitmap, maxWidth, maxHeight int) (*glassSurfa
 type backdropKey struct {
 	version uint64
 	w, h    int
-	reach   int
-	light   bool
+	radius  int
 	panel   uintptr
 }
 
@@ -277,89 +276,42 @@ func scaleBand(s *glassSurface, bmp *gameBitmap, sx, sy, sw, sh int) {
 	}
 }
 
-func backdropFocus(bmp *gameBitmap, band int) int {
-	const columns, rows = 240, 60
-	if band >= bmp.width {
-		return 0
-	}
-	at := func(cx, ry int) []byte {
-		x, y := (cx*2+1)*bmp.width/(columns*2), (ry*2+1)*bmp.height*85/(rows*200)
-		return bmp.pixels[(y*bmp.width+x)*4:]
-	}
-	var mean [3]float64
-	for i := 0; i < columns*rows; i++ {
-		for k, v := range at(i%columns, i/columns)[:3] {
-			mean[k] += float64(v) / (columns * rows)
-		}
-	}
-	var weight [columns]float64
-	for x := range weight {
-		for y := 0; y < rows; y++ {
-			p := at(x, y)
-			near := at(max(0, x-1), y)
-			for k := range mean {
-				weight[x] += math.Abs(float64(p[k])-mean[k]) + math.Abs(float64(p[k])-float64(near[k]))
-			}
-		}
-		weight[x] *= weight[x] // A figure matters more than a busy background.
-	}
-	wide := max(1, columns*band/bmp.width)
-	best, bestScore := 0, -1.0
-	for left := 0; left <= columns-wide; left++ {
-		score := 0.0
-		for i := 0; i < wide; i++ {
-			t := (float64(i) + 0.5) / float64(wide)
-			score += weight[left+i] * (0.25 + 0.75*smoothstep(t/0.55)) * (1 - 0.85*smoothstep((t-0.78)/0.22))
-		}
-		if score > bestScore {
-			best, bestScore = left, score
-		}
-	}
-	return min(bmp.width-band, best*bmp.width/columns)
+// bannerHeight is the height of the artwork when its whole width is shown.
+func bannerHeight(bmp *gameBitmap, w, limit int) int {
+	return max(1, min(limit, w*bmp.height/bmp.width))
 }
 
-// drawDetailBanner shows the artwork, with its own colours, at the top of the
-// side panel. The corner of the name is shaded in black or white and the end
-// melts into the panel.
-func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, reach int, light bool, scroll int) {
+// bannerFade is how much of the panel covers the artwork at a height from 0
+// to 1: nothing at the top, everything at the end.
+func bannerFade(y float64) float64 { return smoothstep((y - 0.35) / 0.65) }
+
+// drawDetailBanner shows the artwork at the top of the side panel, from edge
+// to edge and with its own colours, melting downwards into the panel.
+func drawDetailBanner(hdc uintptr, bmp *gameBitmap, left, w, h, scroll int) {
 	if bmp == nil || scroll >= h || w < 1 || h < 1 {
 		return
 	}
-	key := backdropKey{bmp.version, w, h, reach, light, cPanel}
+	key := backdropKey{version: bmp.version, w: w, h: h, panel: cPanel}
 	if detailBackdrop.surface == nil || detailBackdrop.key != key {
 		s := makeGlassSurface(w, h, nil)
 		if s == nil {
 			return
 		}
-		sx, sy, sw, sh := 0, 0, bmp.width, bmp.width*h/w
-		if sh > bmp.height {
-			sw, sh = max(1, bmp.height*w/h), bmp.height
-			sx = backdropFocus(bmp, sw)
-		} else {
-			sh = max(1, sh)
-			sy = (bmp.height - sh) * 35 / 100
+		sh := max(1, min(bmp.height, bmp.width*h/w))
+		if h == bannerHeight(bmp, w, h+1) {
+			sh = bmp.height // Rounding must not cut a line.
 		}
-		scaleBand(s, bmp, sx, sy, sw, sh)
+		scaleBand(s, bmp, 0, (bmp.height-sh)*35/100, bmp.width, sh)
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(s.bits)), w*h*4)
-		base := [3]float64{12, 7, 5} // BGR
-		if light {
-			base = [3]float64{255, 255, 255}
-		}
-		panel := [3]float64{float64(cPanel >> 16 & 255), float64(cPanel >> 8 & 255), float64(cPanel & 255)}
+		panel := [3]float64{float64(cPanel >> 16 & 255), float64(cPanel >> 8 & 255), float64(cPanel & 255)} // BGR
 		for y := 0; y < h; y++ {
-			dy := float64(y) / float64(h)
-			end := smoothstep((float64(y+1)/float64(h) - 0.6) / 0.4)
+			end := bannerFade(float64(y+1) / float64(h))
 			for x := 0; x < w; x++ {
 				i := (y*w + x) * 4
-				corner := 0.0
-				if d := math.Hypot(float64(x)/float64(reach), dy); d < 1 {
-					corner = 0.94 * smoothstep((1-d)/0.6)
-				}
-				if corner > 0 || end > 0 {
+				if end > 0 {
 					noise := float64((x*7+y*13)&15) / 16 * (1 - end) // Avoids visible steps.
 					for k := 0; k < 3; k++ {
-						value := base[k]*corner + float64(pixels[i+k])*(1-corner)
-						pixels[i+k] = byte(math.Min(255, panel[k]*end+value*(1-end)+noise))
+						pixels[i+k] = byte(math.Min(255, panel[k]*end+float64(pixels[i+k])*(1-end)+noise))
 					}
 				}
 				pixels[i+3] = 255
@@ -404,7 +356,7 @@ func drawDetailCapture(hdc uintptr, r rect, target string, whole bool, radius in
 		sh = max(1, sw*h/w)
 		sy = (bmp.height - sh) / 2
 	}
-	key := backdropKey{version: bmp.version, w: w, h: h, reach: int(radius)}
+	key := backdropKey{version: bmp.version, w: w, h: h, radius: int(radius)}
 	if detailCapture.surface == nil || detailCapture.key != key {
 		s := makeGlassSurface(w, h, nil)
 		if s == nil {

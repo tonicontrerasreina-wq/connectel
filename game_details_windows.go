@@ -502,22 +502,28 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	infoX := panelX + 28
 	infoW := min(820, w-32-infoX)
 
-	// Panel: the artwork with the logo, or the name, in its corner.
-	artH := max(190, min(panelW*60/100, h*38/100))
+	// Panel: the whole artwork, with the logo or the name where it melts.
+	bannerH := panelW * 32 / 100 // Usual shape, until it is loaded.
 	title := gameDisplayName(g)
 	backdrop := detailBackdropArt(g, m, panelW)
+	if backdrop != nil {
+		bannerH = bannerHeight(backdrop, panelW, h*42/100)
+	}
 	var logo *glassSurface
-	waitingLogo, lightShade := false, vaultPrefs.Light
+	waitingLogo := false
 	if target := detailArt(g).Logo; target != "" && backdrop != nil {
 		picture := loadDetailPicture(target, false)
 		if picture.bmp != nil {
-			logo, lightShade = detailLogoSurface(picture.bmp, min(infoW-70, max(200, panelW*46/100)), artH*46/100)
+			light := false
+			logo, light = detailLogoSurface(picture.bmp, min(infoW-70, max(200, panelW*46/100)), min(150, h*15/100))
+			if light != vaultPrefs.Light {
+				logo = nil // It would vanish over the panel.
+			}
 		} else if !picture.done && time.Since(picture.started) < 1500*time.Millisecond {
 			waitingLogo = true // Do not swap the name for the logo at once.
 			time.AfterFunc(1500*time.Millisecond, func() { pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0) })
 		}
 	}
-	const titleY = 26
 	titleW := infoW - 60 // The bell is at the right.
 	titleFont, titleLine := fontMid, 52
 	titleLines := []string{title}
@@ -530,9 +536,10 @@ func drawGameDetails(hdc uintptr, w, h int) {
 		titleH = logo.height
 	}
 	if backdrop == nil && ready && len(pictures) == 0 {
-		artH = titleY + titleH + 14 // No artwork is expected.
+		bannerH = 0 // No artwork is expected.
 	}
-	artH = max(artH, titleY+titleH+14)
+	titleY := max(26, bannerH-min(titleH*60/100, bannerH*24/100))
+	artH := titleY + titleH + 18
 
 	// Buttons: the main one takes the whole width and the rest share rows.
 	actions := gameDetailActions(g, trailer, otherInstall, otherInstalling)
@@ -646,19 +653,9 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	ns.Unlock()
 	setScrollRange(mainHWND, maxScroll, max(1, bottom-top), scroll)
 
-	// The shade reaches a little further than the logo or the name.
-	nameW := 0
-	if logo != nil {
-		nameW = logo.width
-	} else {
-		for _, value := range titleLines {
-			nameW = max(nameW, textWidth(hdc, value, titleFont))
-		}
-	}
-	reach := max(panelW*60/100, (28+nameW)*155/100)
 	panelBottom := int32(min(h, recommendationsY-8-scroll))
 	fill(hdc, rect{int32(panelX), 0, int32(w), panelBottom}, cPanel)
-	drawDetailBanner(hdc, backdrop, panelX, panelW, artH, reach, lightShade, scroll)
+	drawDetailBanner(hdc, backdrop, panelX, panelW, bannerH, scroll)
 	fill(hdc, rect{int32(panelX), 0, int32(panelX + 1), panelBottom}, cLine)
 	const single = dtSingleLine | dtVCenter | dtEndEllipsis
 	if logo != nil {

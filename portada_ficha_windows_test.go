@@ -64,25 +64,37 @@ func TestLogoIsTrimmedAndVisibleInBothThemes(t *testing.T) {
 	}
 }
 
-func TestBannerShowsTheArtworkWithItsColours(t *testing.T) {
-	// Enlarged and reduced: far from the name nothing may change.
+func TestBannerShowsTheWholeArtwork(t *testing.T) {
+	// Enlarged and reduced: both ends are visible, and it melts downwards.
 	for _, width := range []int{320, 2400} {
 		bmp := &gameBitmap{version: artworkVersion.Add(1), width: width, height: width * 620 / 1920}
 		bmp.pixels = bytes.Repeat([]byte{200, 120, 40, 255}, bmp.width*bmp.height)
-		const w, h = 960, 310
+		for y := 0; y < bmp.height; y++ {
+			for x := 0; x < width/20; x++ {
+				copy(bmp.pixels[(y*width+x)*4:], []byte{10, 220, 10})
+				copy(bmp.pixels[(y*width+width-1-x)*4:], []byte{10, 10, 220})
+			}
+		}
+		const w = 960
+		h := bannerHeight(bmp, w, 1000)
+		if h < 305 || h > 312 || bannerHeight(bmp, w, 200) != 200 {
+			t.Fatal(h)
+		}
 		target := makeGlassSurface(w, h, nil)
 		if target == nil {
 			t.Fatal("could not create graphics surface")
 		}
-		drawDetailBanner(target.dc, bmp, 0, w, h, 500, false, 0)
+		drawDetailBanner(target.dc, bmp, 0, w, h, 0)
 		pGdiFlush.Call()
 		pixels := unsafe.Slice((*byte)(unsafe.Pointer(target.bits)), w*h*4)
-		right, corner := pixels[(20*w+900)*4:], pixels[(4*w+4)*4:]
-		if right[0] != 200 || right[1] != 120 || right[2] != 40 {
-			t.Errorf("width %d: colour changed to %v", width, right[:3])
+		for x, want := range map[int][]byte{10: {10, 220, 10}, 480: {200, 120, 40}, 950: {10, 10, 220}} {
+			if got := pixels[(20*w+x)*4:][:3]; !bytes.Equal(got, want) {
+				t.Errorf("width %d, x %d: got %v want %v", width, x, got, want)
+			}
 		}
-		if corner[0] > 40 {
-			t.Errorf("width %d: the corner of the name is not shaded: %v", width, corner[:3])
+		panel := []byte{byte(cPanel >> 16), byte(cPanel >> 8), byte(cPanel)}
+		if got := pixels[((h-1)*w+480)*4:][:3]; !bytes.Equal(got, panel) {
+			t.Errorf("width %d: the end is %v, not the panel %v", width, got, panel)
 		}
 		target.close()
 	}
