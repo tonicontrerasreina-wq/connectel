@@ -67,7 +67,7 @@ func telegramCardActions(telegram gameFolder, local localGameFiles, installs, in
 
 func drawTelegramCardActions(hdc uintptr, card rect, top, bottom int, telegram gameFolder, installs, installed, installing []gameFolder) {
 	visible, menu := telegramCardActions(telegram, localFiles(telegram), installs, installed, installing)
-	drawCardActions(hdc, card, top, bottom, visible, menu)
+	drawCardActions(hdc, card, top, bottom, visible, withOrganize(menu, telegram))
 }
 
 func providerCardActions(game gameFolder) (visible, menu []gameCardAction) {
@@ -95,7 +95,7 @@ func providerCardActions(game gameFolder) (visible, menu []gameCardAction) {
 
 func drawProviderActions(hdc uintptr, card rect, game gameFolder, top, bottom int) {
 	visible, menu := providerCardActions(game)
-	drawCardActions(hdc, card, top, bottom, visible, menu)
+	drawCardActions(hdc, card, top, bottom, visible, withOrganize(menu, game))
 }
 
 func drawCardActions(hdc uintptr, card rect, top, bottom int, visible, menu []gameCardAction) {
@@ -298,6 +298,12 @@ func drawGameFolderCard(hdc uintptr, r rect, g groupedFolder) {
 	}
 	pRestoreDC.Call(hdc, saved)
 	strokeRound(hdc, r, glassMix(cLine, cText, 0.12+glassHoverLevel(r)*0.25), 1, 24)
+
+	if g.Favorite {
+		badge := rect{r.Right - 42, r.Top + 12, r.Right - 12, r.Top + 42}
+		roundFill(hdc, badge, rgb(12, 14, 24), 30)
+		drawIcon(hdc, badge, "star", 18, rgb(255, 205, 92))
+	}
 
 	left, right := r.Left+14, r.Right-14
 	if textWidth(hdc, translateUI(title), fontCard) <= int(right-left) {

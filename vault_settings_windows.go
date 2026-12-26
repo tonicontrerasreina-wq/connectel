@@ -35,6 +35,9 @@ type vaultPreferences struct {
 	PlaytimeAutostart       bool                         `json:"playtime_autostart,omitempty"`
 	GridView                bool                         `json:"grid_view,omitempty"`
 	CloseMode               string                       `json:"close_mode,omitempty"`
+	Favorites               []string                     `json:"favorites,omitempty"`
+	Hidden                  []string                     `json:"hidden,omitempty"`
+	Collections             []gameCollection             `json:"collections,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -153,7 +156,7 @@ func saveVaultPreferences(path string, p vaultPreferences) error {
 	return os.Rename(file.Name(), path)
 }
 func vaultSourceEnabled(source string) bool {
-	return source == "all" || source == "offers" || vaultPrefs.Enabled == nil || vaultPrefs.Enabled[source]
+	return source == "all" || source == "offers" || specialFilter(source) || vaultPrefs.Enabled == nil || vaultPrefs.Enabled[source]
 }
 
 func handleVaultSettingsAction(key string) bool {
@@ -622,6 +625,9 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 	drawSettingsButton(hdc, rect{28, int32(h - 62), 198, int32(h - 20)}, "Actualizar biblioteca", "refresh", false)
 	drawSettingsButton(hdc, rect{210, int32(h - 62), 390, int32(h - 20)}, "Carpetas de juegos", "vault_paths", false)
 	drawSettingsButton(hdc, rect{402, int32(h - 62), int32(min(702, w-290)), int32(h - 20)}, closeModes[closeModeIndex()].button+"  ▾", "vault_close_mode", false)
+	if w >= 1240 {
+		drawSettingsButton(hdc, rect{714, int32(h - 62), 924, int32(h - 20)}, "Atajos de teclado · F1", "vault_shortcuts", false)
+	}
 	drawVaultHomeButton(hdc, right, h)
 }
 

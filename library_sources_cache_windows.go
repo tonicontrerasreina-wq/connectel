@@ -10,13 +10,14 @@ var librarySourcesCache struct {
 	source, filtered []gameFolder
 	enabled          map[string]bool
 	valid            bool
+	lists            uint64
 	counts           map[string]int
 }
 
 func visibleLibrarySources(source []gameFolder) []gameFolder {
 	c := &librarySourcesCache
 	same := len(c.source) == len(source) && (len(source) == 0 || &c.source[0] == &source[0])
-	if c.valid && same && reflect.DeepEqual(c.enabled, vaultPrefs.Enabled) {
+	if c.valid && same && c.lists == libraryListsRevision && reflect.DeepEqual(c.enabled, vaultPrefs.Enabled) {
 		return c.filtered
 	}
 	c.source = source
@@ -35,10 +36,22 @@ func visibleLibrarySources(source []gameFolder) []gameFolder {
 			c.enabled[k] = v
 		}
 	}
-	c.counts["all"] = len(groupedFolders(c.filtered, "", "all"))
-	for _, provider := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"} {
-		c.counts[provider] = len(groupedFolders(c.filtered, "", provider))
+	count := func(groups []groupedFolder, filter string) {
+		c.counts[filter] = 0
+		for _, group := range groups {
+			c.counts[filter] += b2i(shownInFilter(group, filter))
+		}
 	}
-	c.valid = true
+	all := groupedFolders(c.filtered, "", "all")
+	for _, filter := range []string{"all", filterFavorites, filterHidden} {
+		count(all, filter)
+	}
+	for _, collection := range vaultPrefs.Collections {
+		count(all, collectionPrefix+collection.Name)
+	}
+	for _, provider := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"} {
+		count(groupedFolders(c.filtered, "", provider), provider)
+	}
+	c.valid, c.lists = true, libraryListsRevision
 	return c.filtered
 }

@@ -75,10 +75,10 @@ func TestCardMenuKeepsTheGameOfItsCard(t *testing.T) {
 	more := quickDownloadHits[1]
 	runQuickHit(more)
 	drawCardMenu(surface.dc, 900, 700)
-	if !cardMenu.open || len(cardMenu.hits) != 1 || cardMenu.bounds.Bottom > 688 {
+	if !cardMenu.open || len(cardMenu.hits) != 4 || cardMenu.bounds.Bottom > 688 {
 		t.Fatalf("menu not shown inside the window: %+v", cardMenu.bounds)
 	}
-	if hit := cardMenu.items[0].hit(more.R); hit.Action != "uninstall" || hit.SourceID != "Second" {
+	if hit := cardMenu.items[3].hit(more.R); hit.Action != "uninstall" || hit.SourceID != "Second" {
 		t.Fatalf("the menu belongs to another game: %+v", hit)
 	}
 	if !handleCardMenuClick(2, 2, false) || cardMenu.open || handleCardMenuClick(2, 2, false) {

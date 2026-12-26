@@ -116,6 +116,8 @@ func openGameDetails(g gameFolder) {
 	detailGame = &g
 	detailImage = 0
 	detailDescriptionExpanded = false
+	detailNav.index, detailNav.hits = 0, nil
+	detailNav.shown = libraryNav.shown // Opened with the keyboard or the gamepad.
 	ns.Lock()
 	detailReturnScroll = ns.ScrollY
 	ns.ScrollY = 0
@@ -157,6 +159,8 @@ func handleDetailClick(x, y int, dbl bool) {
 			switch hit.Key {
 			case "back":
 				closeGameDetails()
+			case "game_favorite", "game_collections":
+				runOrganizeHit(hit)
 			case "image":
 				detailImage = int(hit.ID)
 				pInvalidateRect.Call(mainHWND, 0, 0)
@@ -522,6 +526,14 @@ func drawGameDetails(hdc uintptr, w, h int) {
 
 	// Buttons: the main one takes the whole width and the rest share rows.
 	actions := gameDetailActions(g, trailer, otherInstall, otherInstalling)
+	if key := gameGroupingKey(g); key != "" {
+		label := "☆ Favorito"
+		if inList(vaultPrefs.Favorites, []string{key}) {
+			label = "★ En favoritos"
+		}
+		actions = append(actions, detailAction{label: label, key: "game_favorite", text: key}, detailAction{label: "Colecciones  ▾", key: "game_collections", text: key})
+	}
+	detailNav.hits = nil
 	buttons := make([]rect, len(actions)) // Relative to the first button.
 	buttonsH := 0
 	for i := 0; i < len(actions); {
@@ -677,6 +689,10 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			drawButton(hdc, r, action.label, action.accent)
 			if action.key != "" {
 				hit(r, action.key, action.text, 0)
+				if detailNav.shown && len(detailNav.hits) == detailNav.index {
+					strokeRound(hdc, r, cText, 2, 20)
+				}
+				detailNav.hits = append(detailNav.hits, detailHits[len(detailHits)-1])
 			}
 		}
 		y += buttonsH + 12

@@ -18,7 +18,7 @@ var libraryFrameCache struct {
 	published            []gameFolder
 	enabled              map[string]bool
 	query, filter, order string
-	revision             uint64
+	revision, lists      uint64
 	cards                []cachedCardActions
 	valid                bool
 }
@@ -34,7 +34,7 @@ func prepareLibraryView(folders []gameFolder, query, filter string, published bo
 	revision := localGameState.revision
 	localGameState.Unlock()
 	c := &libraryFrameCache
-	if c.valid && c.query == query && c.filter == filter && c.order == vaultPrefs.SortOrder && c.revision == revision && reflect.DeepEqual(c.enabled, vaultPrefs.Enabled) {
+	if c.valid && c.query == query && c.filter == filter && c.order == vaultPrefs.SortOrder && c.revision == revision && c.lists == libraryListsRevision && reflect.DeepEqual(c.enabled, vaultPrefs.Enabled) {
 		if published && len(c.published) == len(folders) && (len(folders) == 0 || &c.published[0] == &folders[0]) && c.folders == nil {
 			return c.cards
 		}
@@ -56,7 +56,7 @@ func prepareLibraryView(folders []gameFolder, query, filter string, published bo
 			c.enabled[k] = v
 		}
 	}
-	c.query, c.filter, c.order, c.revision = query, filter, vaultPrefs.SortOrder, revision
+	c.query, c.filter, c.order, c.revision, c.lists = query, filter, vaultPrefs.SortOrder, revision, libraryListsRevision
 	// Keep candidate lists in original library order: platform choice ordering
 	// and first-provider deduplication are observable behaviour.
 	exact := make(map[string][]int, len(folders))
@@ -92,9 +92,17 @@ func prepareLibraryView(folders []gameFolder, query, filter string, published bo
 		}
 		return result
 	}
-	view := groupedFolders(folders, query, filter)
+	source := filter
+	if specialFilter(filter) {
+		source = "all"
+	}
+	view := groupedFolders(folders, query, source)
 	c.cards = make([]cachedCardActions, 0, len(view))
 	for _, g := range view {
+		if !shownInFilter(g, filter) {
+			continue
+		}
+		g.Favorite = inList(vaultPrefs.Favorites, groupKeys(g))
 		var entry cachedCardActions
 		for _, variant := range g.Variants {
 			if variant.Source == "telegram" {

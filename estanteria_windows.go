@@ -214,7 +214,7 @@ func disposeShelf() {
 }
 
 func showsShelf(filter, query string, games int) bool {
-	return !vaultPrefs.GridView && query == "" && filter != "downloads" && games >= 3
+	return !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
 }
 
 // shelfGames puts the last played games first, then the installed ones.
@@ -553,8 +553,10 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 	games := shelfGames(view)
 	count, open, spine := shelfLayout(available, len(games))
 	games = games[:count]
+	libraryNav.shelf = libraryNav.shelf[:0]
 	selected, previous := -1, -1
 	for i, card := range games {
+		libraryNav.shelf = append(libraryNav.shelf, catalogKey(card.game.gameFolder))
 		switch catalogKey(card.game.gameFolder) {
 		case shelf.selected:
 			selected = i
@@ -596,6 +598,9 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 			continue
 		}
 		ambient.target = target
+		if libraryNav.shown && libraryNav.inShelf {
+			strokeRound(hdc, r, cAccent2, 3, shelfRadius)
+		}
 		folderHits = append(folderHits, hitRect{R: visible, Key: g.Source, Text: g.Name, SourceID: g.SourceID})
 		if level == 1 {
 			// The action row reuses the card layout inside the open book.

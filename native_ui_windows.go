@@ -340,6 +340,7 @@ type groupedFolder struct {
 	HasInstall   bool
 	MultiActions bool
 	ActionRows   int
+	Favorite     bool
 }
 
 func gameGroupingKey(g gameFolder) string {
@@ -962,6 +963,9 @@ func runNativeWindow() error {
 			}
 			continue
 		}
+		if handleShortcut(hwnd, &m) {
+			continue
+		}
 		if m.Message == 0x100 && m.WParam == 0x1b {
 			if sortMenuOpen {
 				sortMenuOpen = false
@@ -1038,6 +1042,8 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		phoneHWND = createEdit(hwnd, 110, false)
 		phoneCodeHWND = createEdit(hwnd, 111, false)
 		epicCodeHWND = createEdit(hwnd, idEpicCode, false)
+		promptHWND = createEdit(hwnd, 112, false)
+		pSendMessageW.Call(promptHWND, 0xC5, 32, 0) // EM_LIMITTEXT
 		sourceChatHWND = createEdit(hwnd, idSourceChat, false)
 		sourceTopicHWND = createEdit(hwnd, idSourceTopic, false)
 		setCue(sourceChatHWND, "@usuario o enlace público t.me")
@@ -1188,6 +1194,8 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	case wmLButtonDown:
 		x := int(int16(lparam & 0xffff))
 		y := int(int16((lparam >> 16) & 0xffff))
+		pSetFocus.Call(hwnd) // The keyboard follows the pointer.
+		hideFocusRing()
 		if !beginVaultScroll(hwnd, x, y) {
 			beforeDetail, beforeSettings, beforeView := detailGame, settingsVisible, telegramView
 			ns.RLock()
@@ -1417,6 +1425,7 @@ func layoutControls(hwnd uintptr) {
 	var rc rect
 	pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
 	w := int(rc.Right - rc.Left)
+	layoutNamePrompt(w)
 	if identityVisible && settingsVisible && telegramView == "" {
 		left := w/2 - 228
 		pSetWindowPos.Call(brandNameHWND, 0, uintptr(left), 218, 456, 36, swpNoZOrder|swpShow)
@@ -1846,6 +1855,9 @@ func runProviderHit(hit hitRect) {
 
 // runQuickHit runs the actions of Telegram games and of the card menu.
 func runQuickHit(h hitRect) {
+	if runOrganizeHit(h) {
+		return
+	}
 	if h.Key == "download_game_quick" {
 		quickDownloadGame(h.Text)
 	} else if h.Key == "download_file_quick" {
@@ -1883,6 +1895,9 @@ func runQuickHit(h hitRect) {
 }
 
 func handleClick(x, y int, dbl bool) {
+	if handleNamePromptClick(x, y) {
+		return
+	}
 	if handleNotificationClick(x, y) {
 		return
 	}
@@ -1938,6 +1953,10 @@ func handleClick(x, y int, dbl bool) {
 	}
 	for _, h := range sidebarHits {
 		if inRect(x, y, h.R) {
+			if h.Key == "collections_menu" {
+				chooseCollection(h.R)
+				return
+			}
 			scrollAnimating = false
 			ns.Lock()
 			if h.Key == "brand_home" {
@@ -2006,6 +2025,10 @@ func handleClick(x, y int, dbl bool) {
 			}
 			if h.Key == "download_connections" || h.Key == "download_rate" {
 				chooseDownloadOption(h.Key, h.R)
+				return
+			}
+			if h.Key == "vault_shortcuts" {
+				showShortcutHelp()
 				return
 			}
 			if h.Key == "vault_close_mode" {
@@ -2541,6 +2564,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	drawVaultScrollbar(mem, w, h)
 	drawLibrarySortMenu(mem, w, h)
 	drawCardMenu(mem, w, h)
+	drawNamePrompt(mem, w, h)
 	if downloadNoticeHit.job == "" {
 		downloadCancelHit = downloadControl{}
 		downloadPauseHit = downloadControl{}
@@ -2626,7 +2650,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	// category filters apply to that folder's files only.
 	y := 104
 	if currentGame == "" {
-		providers := []struct{ key, label string }{{"all", "Todos"}, {"telegram", "Telegram"}, {"steam", "Steam"}, {"epic", "Epic Games"}, {"ubisoft", "Ubisoft"}, {"ea", "EA app"}, {"microsoft", "Microsoft Store"}, {"minecraft", "Minecraft Launcher"}}
+		providers := []struct{ key, label string }{{"all", "Todos"}, {filterFavorites, "Favoritos"}, {"telegram", "Telegram"}, {"steam", "Steam"}, {"epic", "Epic Games"}, {"ubisoft", "Ubisoft"}, {"ea", "EA app"}, {"microsoft", "Microsoft Store"}, {"minecraft", "Minecraft Launcher"}}
 		counts := librarySourcesCache.counts
 		for _, c := range providers {
 			if !vaultSourceEnabled(c.key) {
@@ -2644,7 +2668,9 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			if currentFilter == c.key {
 				labelColor = cText
 			}
-			if c.key == "all" {
+			if c.key == filterFavorites {
+				drawIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, "star", 19, labelColor)
+			} else if c.key == "all" {
 				drawIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, "grid", 18, labelColor)
 			} else {
 				drawProviderIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, c.key)
@@ -2656,6 +2682,23 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			text(hdc, c.label, rect{54, int32(y), 166, int32(y + 42)}, font, labelColor, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			text(hdc, strconv.Itoa(counts[c.key]), rect{145, int32(y), 182, int32(y + 42)}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
 			sidebarHits = append(sidebarHits, hitRect{R: r, Key: c.key})
+			y += 48
+		}
+		{
+			// Collections open in a menu, so any number of them fits.
+			r := rect{14, int32(y), 196, int32(y + 42)}
+			label, color := "Colecciones", cMuted
+			if specialFilter(currentFilter) && currentFilter != filterFavorites {
+				label, color = libraryFilterLabel(currentFilter), cText
+				roundFill(hdc, r, cPanel2, 20)
+				roundFill(hdc, rect{14, int32(y + 11), 18, int32(y + 31)}, cAction, 4)
+			} else if glassHoverLevel(r) > 0 {
+				drawGlassPanel(hdc, r, 16, 0)
+			}
+			drawIcon(hdc, rect{28, r.Top, 48, r.Bottom}, "folder", 18, color)
+			text(hdc, label, rect{54, r.Top, 162, r.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			text(hdc, "▾", rect{160, r.Top, 184, r.Bottom}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
+			sidebarHits = append(sidebarHits, hitRect{R: r, Key: "collections_menu"})
 			y += 48
 		}
 		r := rect{14, int32(max(y+8, h-62)), 196, int32(max(y+8, h-62) + 42)}
@@ -2722,7 +2765,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			titleX = 276
 		}
 		tab := rect{int32(titleX), 17, int32(min(w-260, titleX+286)), 50}
-		label := providerLabel(currentFilter)
+		label := libraryFilterLabel(currentFilter)
 		if currentFilter == "all" {
 			label = "Biblioteca"
 		}
@@ -2733,6 +2776,9 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		gameCount = len(prepareLibraryView(foldersCopy, query, currentFilter, true))
 	}
 	statusLine := fmt.Sprintf("%d juegos", gameCount)
+	if gameCount == 1 {
+		statusLine = "1 juego"
+	}
 	if currentFilter == "telegram" && st.Chat != "" {
 		statusLine = st.Chat
 		if st.Topic != "" {
@@ -2838,6 +2884,8 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 				shelfH = shelfBlock
 			}
 			contentH := rows*(cardH+gap) + 12 + shelfH
+			libraryNav.cards, libraryNav.cols, libraryNav.shelfH = view, cols, shelfH
+			libraryNav.step, libraryNav.page = cardH+gap, footer-top
 			if showProgress && rows > 0 && contentH > int(notice.Top)-top {
 				contentH += int(notice.Bottom-notice.Top) + 16
 			}
@@ -2855,7 +2903,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 			} else if scroll < shelfH+12 {
 				heading := "Todos los juegos"
 				if currentFilter != "all" {
-					heading = "Todo en " + providerLabel(currentFilter)
+					heading = "Todo en " + libraryFilterLabel(currentFilter)
 				}
 				drawShelf(hdc, view, startX, top+12-scroll, availW, top, footer, heading)
 			}
@@ -2881,12 +2929,18 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 					drawProviderActions(hdc, r, g.gameFolder, top, footer)
 				}
 				activeCardBounds, activeCardLevel = rect{}, 0
+				if libraryNav.shown && !libraryNav.inShelf && catalogKey(g.gameFolder) == libraryNav.key {
+					strokeRound(hdc, r, cAccent2, 3, 24)
+				}
 			}
 			if len(view) == 0 {
 				msg := "Todavía no se han encontrado videojuegos."
+				if special := emptyFilterMessage(currentFilter); special != "" {
+					msg = special
+				}
 				if query != "" {
 					msg = "No hay carpetas que coincidan con la búsqueda."
-				} else if st.State == "starting" || st.ProviderSyncing || st.Scanning {
+				} else if !specialFilter(currentFilter) && (st.State == "starting" || st.ProviderSyncing || st.Scanning) {
 					msg = "Cargando la biblioteca…"
 				}
 				text(hdc, msg, rect{int32(sidebarW + 24), 150, int32(w - 24), 220}, fontBody, cMuted, dtCenter|dtVCenter|dtSingleLine)

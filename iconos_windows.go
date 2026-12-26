@@ -45,6 +45,17 @@ func iconCovers(kind string, x, y float64) bool {
 		return line(0, -0.78, 0, 0.26) || line(-0.4, -0.12, 0, 0.28, 0.4, -0.12) || line(-0.72, 0.36, -0.72, 0.74, 0.72, 0.74, 0.72, 0.36)
 	case "search":
 		return math.Abs(math.Hypot(x+0.14, y+0.14)-0.52) <= pen || line(0.26, 0.26, 0.74, 0.74)
+	case "star":
+		// Folded to a tenth of the star, a single edge decides.
+		const outer, inner = 0.92, 0.42
+		angle := math.Mod(math.Atan2(x, -y)+2*math.Pi, 2*math.Pi/5)
+		angle = math.Min(angle, 2*math.Pi/5-angle)
+		d := math.Hypot(x, y)
+		px, py := d*math.Cos(angle), d*math.Sin(angle)
+		ex, ey := inner*math.Cos(math.Pi/5)-outer, inner*math.Sin(math.Pi/5)
+		return ex*py-ey*(px-outer) >= 0
+	case "folder":
+		return line(-0.8, -0.58, -0.8, 0.62, 0.8, 0.62, 0.8, -0.34, 0.02, -0.34, -0.2, -0.58, -0.8, -0.58)
 	case "more":
 		return math.Hypot(math.Abs(math.Abs(x)-0.29)-0.29, y) <= 0.15
 	}
