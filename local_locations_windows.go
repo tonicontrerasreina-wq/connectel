@@ -53,7 +53,15 @@ func playableSelection(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// noExecutable is stored for a game whose executable was removed by hand, so
+// that the search does not assign it again.
+const noExecutable = "-"
+
 func withChosenExecutable(found localGameFiles, path string) localGameFiles {
+	if path == noExecutable {
+		found.play = ""
+		return found
+	}
 	if path != "" && playableSelection(path) {
 		found.play = path
 		if !insideFolder(found.folder, path) {
@@ -69,6 +77,26 @@ func insideFolder(folder, path string) bool {
 	}
 	rel, err := filepath.Rel(folder, path)
 	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+// changeGameExecutable offers a new one or none; without any it goes straight
+// to choosing the file.
+func changeGameExecutable(g gameFolder, anchor rect) {
+	if localFiles(g).play == "" {
+		selectGameExecutable(g)
+		return
+	}
+	openMenu([]gameCardAction{
+		{label: "Elegir uno nuevo…", key: "executable_choose", game: g},
+		{label: "Quitar ejecutable", key: "executable_remove", game: g, danger: true},
+	}, anchor)
+}
+
+// forgetRemovedExecutable lets a game that is downloaded again be detected.
+func forgetRemovedExecutable(g gameFolder) {
+	if vaultPrefs.GameExecutables[catalogKey(g)] == noExecutable {
+		storeGameExecutable(g, "", "")
+	}
 }
 
 func selectGameExecutable(g gameFolder) {
@@ -120,13 +148,20 @@ func pickExecutable(title, folder string) string {
 }
 
 func saveGameExecutable(g gameFolder, path string) {
+	storeGameExecutable(g, path, "Ejecutable guardado para este juego.")
+}
+
+// storeGameExecutable keeps the choice for a game; an empty path forgets it.
+func storeGameExecutable(g gameFolder, path, message string) {
 	key := catalogKey(g)
 	next := vaultPrefs
 	next.GameExecutables = make(map[string]string, len(vaultPrefs.GameExecutables)+1)
 	for k, v := range vaultPrefs.GameExecutables {
 		next.GameExecutables[k] = v
 	}
-	next.GameExecutables[key] = path
+	if next.GameExecutables[key] = path; path == "" {
+		delete(next.GameExecutables, key)
+	}
 	next.GameLaunchModes = make(map[string]localLaunchChoice, len(vaultPrefs.GameLaunchModes))
 	for k, v := range vaultPrefs.GameLaunchModes {
 		if k != key {
@@ -144,5 +179,7 @@ func saveGameExecutable(g gameFolder, path string) {
 	localGameState.files[key] = withChosenExecutable(localGameState.files[key], path)
 	localGameState.revision++
 	localGameState.Unlock()
-	setActionResult(nil, "Ejecutable guardado para este juego.")
+	if message != "" {
+		setActionResult(nil, message)
+	}
 }

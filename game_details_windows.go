@@ -237,7 +237,7 @@ func handleDetailClick(x, y int, dbl bool) {
 					refreshLocalGame(g, folder)
 				}
 			case "local_executable":
-				selectGameExecutable(g)
+				changeGameExecutable(g, hit.R)
 			case "local_play":
 				if playLocalGame(g, hit.R, false) {
 					recordGamePlayed(g.Name)
@@ -348,7 +348,11 @@ func gameDetailActions(g gameFolder, trailer string, otherInstall bool, otherIns
 		for _, item := range otherInstalling {
 			add(providerLabel(item.Source)+" · "+installProgressLabel(item), "", false)
 		}
-		add("Elegir ejecutable…", "local_executable", false)
+		if local.play != "" {
+			add("Cambiar ejecutable  ▾", "local_executable", false)
+		} else {
+			add("Elegir ejecutable…", "local_executable", false)
+		}
 		if local.play != "" && local.folder != "" {
 			add("Desinstalar", "local_uninstall", false)
 		}

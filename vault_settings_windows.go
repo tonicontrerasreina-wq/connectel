@@ -39,6 +39,8 @@ type vaultPreferences struct {
 	Hidden                  []string                     `json:"hidden,omitempty"`
 	Collections             []gameCollection             `json:"collections,omitempty"`
 	OwnGames                []ownGame                    `json:"own_games,omitempty"`
+	CollectionsOpen         bool                         `json:"collections_open,omitempty"`
+	PinnedEntries           []string                     `json:"pinned_entries,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -84,7 +86,7 @@ func applyVaultTheme(hwnd uintptr) {
 	}
 	cBG, cSearch, cSidebar, cPanel, cPanel2, cLine, cText, cMuted, cAccent, cAccent2, cWarn, cDanger = colors[0], colors[1], colors[2], colors[3], colors[4], colors[5], colors[6], colors[7], colors[8], colors[9], colors[10], colors[11]
 	for key, card := range staticGameCards {
-		card.surface.close()
+		card.close()
 		delete(staticGameCards, key)
 	}
 	disposeShelf()
@@ -362,6 +364,12 @@ func drawSettingsButton(hdc uintptr, r rect, label, key string, accent bool) {
 }
 func drawHeaderIcon(hdc uintptr, r rect, kind string, angle float64, color uintptr) {
 	const n = 28
+	at := rect{(r.Left+r.Right)/2 - 14, (r.Top+r.Bottom)/2 - 14, (r.Left+r.Right)/2 + 14, (r.Top+r.Bottom)/2 + 14}
+	still := iconKey{"header-" + kind, n, color}
+	if s := iconSurfaces[still]; s != nil && angle == 0 {
+		glassBlend(hdc, at, s, 255)
+		return
+	}
 	pixels := make([]byte, n*n*4)
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
@@ -413,9 +421,12 @@ func drawHeaderIcon(hdc uintptr, r rect, kind string, angle float64, color uintp
 	if s == nil {
 		return
 	}
-	defer s.close()
-	cx, cy := (r.Left+r.Right)/2, (r.Top+r.Bottom)/2
-	glassBlend(hdc, rect{cx - 14, cy - 14, cx + 14, cy + 14}, s, 255)
+	glassBlend(hdc, at, s, 255)
+	if angle != 0 || iconSurfaces[still] != nil {
+		s.close()
+		return
+	}
+	iconSurfaces[still] = s
 }
 func drawVaultHeaderActions(hdc uintptr, w int) int {
 	right := int32(w - 24)

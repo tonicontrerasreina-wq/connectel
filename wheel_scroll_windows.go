@@ -15,6 +15,7 @@ var pGetDeviceCaps = gdi32.NewProc("GetDeviceCaps")
 var wheelFineRemainder float64
 var scrollClockGeneration atomic.Uint64
 var scrollFrameQueued atomic.Bool
+var pDwmFlush = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmFlush")
 var multimediaTimer = syscall.NewLazyDLL("winmm.dll")
 
 // The animation clock runs outside the UI thread and coalesces frame requests:
@@ -25,9 +26,8 @@ func startWheelClock(hwnd uintptr) {
 	go func() {
 		multimediaTimer.NewProc("timeBeginPeriod").Call(1)
 		defer multimediaTimer.NewProc("timeEndPeriod").Call(1)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			waitForScreen(interval)
 			if scrollClockGeneration.Load() != generation {
 				return
 			}
@@ -41,6 +41,23 @@ func startWheelClock(hwnd uintptr) {
 		}
 	}()
 }
+// waitForScreen returns when Windows has just shown a frame, so each step of
+// the scroll lands on one refresh of the screen: none repeated, none skipped.
+func waitForScreen(interval time.Duration) {
+	started := time.Now()
+	failed, _, _ := pDwmFlush.Call()
+	if waited := time.Since(started); failed != 0 || waited < interval/8 {
+		time.Sleep(interval - min64(waited, interval))
+	}
+}
+
+func min64(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func stopWheelClock() { scrollClockGeneration.Add(1) }
 
 func fineWheelStep(step float64) int {

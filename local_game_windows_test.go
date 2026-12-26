@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -181,5 +182,63 @@ func TestResolvedGamePathsAcceptCanonicalAncestorOnly(t *testing.T) {
 	}
 	if pathResolvesUnderRoot(root, canonical, path, filepath.Join(`D:\`, "other", "game.exe")) {
 		t.Fatal("accepted a redirect outside the configured game tree")
+	}
+}
+
+func TestExecutableCanBeChangedAndRemoved(t *testing.T) {
+	g := gameFolder{Name: "Demo Game", Source: "telegram", FileCount: 1}
+	withLists(t, []gameFolder{g})
+	folder := t.TempDir()
+	first, second := filepath.Join(folder, "Demo.exe"), filepath.Join(folder, "Other.exe")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := catalogKey(g)
+	localGameState.Lock()
+	files, executables := localGameState.files, localGameState.executables
+	localGameState.files = map[string]localGameFiles{key: {play: first, folder: folder}}
+	localGameState.Unlock()
+	t.Cleanup(func() {
+		localGameState.Lock()
+		localGameState.files, localGameState.executables = files, executables
+		localGameState.Unlock()
+		closeCardMenu()
+	})
+	label := func() string {
+		for _, action := range gameDetailActions(g, "", false, nil) {
+			if action.key == "local_executable" {
+				return action.label
+			}
+		}
+		return ""
+	}
+	if !strings.HasPrefix(label(), "Cambiar") {
+		t.Fatal(label())
+	}
+	changeGameExecutable(g, rect{100, 100, 200, 140})
+	if !cardMenu.open || len(cardMenu.items) != 2 {
+		t.Fatal("it must offer a new one or none")
+	}
+	runCardMenuItem(1)
+	if localFiles(g).play != "" || !strings.HasPrefix(label(), "Elegir") {
+		t.Fatal("still assigned")
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatal("the file itself must stay")
+	}
+	saved := loadVaultPreferences(vaultPreferencesPath()).GameExecutables[key]
+	if found := withChosenExecutable(localGameFiles{play: first, folder: folder}, saved); found.play != "" {
+		t.Fatal("the next search must not assign it again")
+	}
+	saveGameExecutable(g, second)
+	if localFiles(g).play != second {
+		t.Fatal("a new one replaces it")
+	}
+	storeGameExecutable(g, noExecutable, "")
+	forgetRemovedExecutable(g)
+	if _, kept := vaultPrefs.GameExecutables[key]; kept {
+		t.Fatal("downloading it again allows the search")
 	}
 }

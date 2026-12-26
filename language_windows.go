@@ -12,7 +12,7 @@ import (
 var metadataEnglish atomic.Bool
 
 var englishUI = strings.NewReplacer(
-	"Mi PC", "My PC", "Juegos de mi PC", "Games on my PC", "Añadir un juego de mi PC", "Add a game from my PC", "Quitar de Connectel", "Remove from Connectel", "Nombre del juego", "Name of the game",
+	"Mi PC", "My PC", "Cambiar ejecutable", "Change executable", "Elegir uno nuevo", "Choose a new one", "Quitar ejecutable", "Remove executable", "Este juego ya no tiene ejecutable. El archivo sigue en tu disco.", "This game no longer has an executable. The file is still on your disk.", "Añadir de mi PC", "Add from my PC", "Anclar a la barra", "Pin to the sidebar", "Soltar de la barra", "Unpin from the sidebar", "Juegos de mi PC", "Games on my PC", "Añadir un juego de mi PC", "Add a game from my PC", "Quitar de Connectel", "Remove from Connectel", "Nombre del juego", "Name of the game",
 	"Favoritos", "Favourites", "☆ Favorito", "☆ Favourite", "★ En favoritos", "★ Favourite", "Colecciones", "Collections", "Juegos ocultos", "Hidden games", "Añadir a favoritos", "Add to favourites", "Quitar de favoritos", "Remove from favourites", "Ocultar juego", "Hide game", "Volver a mostrar", "Show again", "Nueva colección", "New collection", "Cambiar el nombre", "Rename", "Eliminar esta colección", "Delete this collection", "Atajos de teclado", "Keyboard shortcuts",
 	"Selecciona una plataforma para conectarla o consultar sus pasos.", "Choose a platform to connect it or see setup instructions.",
 	"Configura Connectel", "Set up Connectel",
@@ -78,7 +78,7 @@ func chooseLanguage(bounds rect) {
 	vaultPrefs = next
 	metadataEnglish.Store(next.Language == "en")
 	for key, card := range staticGameCards {
-		card.surface.close()
+		card.close()
 		delete(staticGameCards, key)
 	}
 	setCue(searchHWND, translateUI("Buscar en la biblioteca…"))

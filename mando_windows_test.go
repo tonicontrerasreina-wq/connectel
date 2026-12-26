@@ -77,7 +77,7 @@ func TestNewLabelsInEnglish(t *testing.T) {
 	for text, want := range map[string]string{
 		"Volver a mostrar": "Show again", "Volver": "Back", "Abrir": "Open", "Abrir instalador": "Open installer", "Elegir perfil": "Choose profile",
 		"Favoritos": "Favourites", "☆ Favorito": "☆ Favourite", "Favorito": "Favourite", "Añadir a favoritos": "Add to favourites", "Quitar de Connectel": "Remove from Connectel",
-		"Juegos de mi PC": "Games on my PC", "Mi PC": "My PC", "Nueva colección…": "New collection…", "Todos los juegos": "All games",
+		"Juegos de mi PC": "Games on my PC", "Mi PC": "My PC", "Añadir de mi PC": "Add from my PC", "Anclar a la barra": "Pin to the sidebar", "Soltar de la barra": "Unpin from the sidebar", "Nueva colección…": "New collection…", "Todos los juegos": "All games",
 	} {
 		if got := translateUI(text); got != want {
 			t.Errorf("%q: got %q want %q", text, got, want)

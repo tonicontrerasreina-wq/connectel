@@ -115,3 +115,103 @@ func TestFavoritesEntryNeedsAFavorite(t *testing.T) {
 		t.Fatal("the page of an entry that is gone must close:", ns.Filter)
 	}
 }
+
+func TestCollectionsOpenInTheSidebar(t *testing.T) {
+	games := []gameFolder{{Name: "PEAK", Source: "steam", SourceID: "2"}, {Name: "Portal", Source: "steam", SourceID: "3"}}
+	withLists(t, games)
+	surface := makeGlassSurface(1040, 680, nil)
+	if surface == nil {
+		t.Skip("no device context")
+	}
+	defer surface.close()
+	mouse, old := glassMouse, sidebar
+	defer func() { glassMouse, sidebar, sidebarHits = mouse, old, nil }()
+	glassMouse = point{-1000, -1000}
+	draw := func(h int, current string) []string {
+		sidebarHits, sidebar.started = nil, sidebar.started.Add(-sidebarOpenTime*2)
+		visibleLibrarySources(games)
+		drawSidebar(surface.dc, h, current)
+		var keys []string
+		for _, hit := range sidebarHits {
+			keys = append(keys, hit.Key)
+		}
+		return keys
+	}
+	click := func(key string) {
+		t.Helper()
+		for _, hit := range sidebarHits {
+			if hit.Key == key {
+				handleSidebarHit(hit, false)
+				return
+			}
+		}
+		t.Fatal("not on screen:", key)
+	}
+	coop := collectionPrefix + "Coop"
+	if keys := draw(680, "all"); !slices.Contains(keys, "collections_menu") || slices.Contains(keys, "collection_new") {
+		t.Fatal("closed, only its heading is shown:", keys)
+	}
+	click("collections_menu")
+	if keys := draw(900, "all"); !slices.Contains(keys, "collection_new") || !slices.Contains(keys, "own_game_new") {
+		t.Fatal("open, it offers to add something:", keys)
+	}
+	if err := createCollection("Coop", gameGroupingKey(games[1])); err != nil {
+		t.Fatal(err)
+	}
+	if keys := draw(900, "all"); !slices.Contains(keys, coop) {
+		t.Fatal(keys)
+	}
+	for _, hit := range sidebarHits {
+		if hit.Key == coop {
+			glassMouse = point{hit.R.Left + 40, hit.R.Top + 10}
+		}
+	}
+	draw(900, "all")
+	click("sidebar_pin")
+	glassMouse = point{-1000, -1000}
+	draw(900, "all")
+	click("collections_menu")
+	keys := draw(900, "all")
+	if at := slices.Index(keys, coop); at < 0 || at > slices.Index(keys, "collections_menu") || slices.Contains(keys, "collection_new") {
+		t.Fatal("a pinned entry stays outside when the section closes:", keys)
+	}
+	if !slices.Contains(libraryTabs(), coop) {
+		t.Fatal("also for the keyboard and the gamepad")
+	}
+	if err := renameCollection("Coop", "Amigos"); err != nil || !slices.Contains(draw(900, "all"), collectionPrefix+"Amigos") {
+		t.Fatal("the pin follows a new name:", err)
+	}
+	if saved := loadVaultPreferences(vaultPreferencesPath()); saved.CollectionsOpen || len(saved.PinnedEntries) != 1 {
+		t.Fatalf("not saved: %+v", saved)
+	}
+	click("collections_menu")
+	draw(500, "all") // It does not fit: "Descargas" stays and the rest scrolls.
+	if sidebar.maxScroll == 0 || sidebarHits[len(sidebarHits)-1].R.Bottom > 500 {
+		t.Fatal("a small window must scroll the entries")
+	}
+}
+
+func TestLongMenuFitsTheWindow(t *testing.T) {
+	surface := makeGlassSurface(900, 500, nil)
+	if surface == nil {
+		t.Skip("no device context")
+	}
+	defer surface.close()
+	defer closeCardMenu()
+	items := make([]gameCardAction, 30)
+	for i := range items {
+		items[i] = gameCardAction{label: "x", key: "installing"}
+	}
+	openMenu(items, rect{300, 200, 340, 234})
+	drawCardMenu(surface.dc, 900, 500)
+	if cardMenu.bounds.Top < 0 || cardMenu.bounds.Bottom > 500 || !scrollCardMenu(-120) {
+		t.Fatalf("%+v", cardMenu.bounds)
+	}
+	for range items {
+		moveCardMenu("down")
+	}
+	drawCardMenu(surface.dc, 900, 500)
+	if last := cardMenu.hits[len(cardMenu.hits)-1]; last.ID != 29 {
+		t.Fatal("the last entry must be reachable:", last.ID)
+	}
+}

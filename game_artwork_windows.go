@@ -284,15 +284,18 @@ func getArtwork(target string) *gameBitmap {
 		}
 		bmp := decodeArtwork(raw)
 		if bmp == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
-			defer cancel()
-			b, e := catalogReadRetry(ctx, target)
-			if e == nil {
-				bmp = decodeArtwork(b)
-				if bmp != nil {
+			for _, address := range append([]string{target}, smallerAddresses(target)...) {
+				ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+				b, e := catalogReadRetry(ctx, address)
+				cancel()
+				if e != nil {
+					continue
+				}
+				if bmp = decodeArtwork(b); bmp != nil {
 					if writeArtworkCache(path, b) == nil {
 						scheduleArtworkCleanup(filepath.Dir(path), len(b))
 					}
+					break
 				}
 			}
 		}

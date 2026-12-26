@@ -56,6 +56,26 @@ func iconCovers(kind string, x, y float64) bool {
 		return ex*py-ey*(px-outer) >= 0
 	case "folder":
 		return line(-0.8, -0.58, -0.8, 0.62, 0.8, 0.62, 0.8, -0.34, 0.02, -0.34, -0.2, -0.58, -0.8, -0.58)
+	case "plus":
+		return line(0, -0.7, 0, 0.7) || line(-0.7, 0, 0.7, 0)
+	case "opened":
+		return line(-0.62, -0.3, 0, 0.34, 0.62, -0.3)
+	case "closed":
+		return line(-0.3, -0.62, 0.34, 0, -0.3, 0.62)
+	case "screen":
+		return line(-0.82, -0.62, 0.82, -0.62, 0.82, 0.4, -0.82, 0.4, -0.82, -0.62) || line(-0.4, 0.76, 0.4, 0.76) || line(0, 0.4, 0, 0.76)
+	case "hidden":
+		// An eye crossed out.
+		lid := math.Abs(math.Hypot(x, math.Abs(y)+0.62)-1.08) <= pen && math.Abs(x) <= 0.9
+		return lid || math.Hypot(x, y) <= 0.2 || line(-0.68, 0.74, 0.68, -0.74)
+	case "pin", "pinned":
+		// Drawn upright and leaning to the right.
+		x, y = (x+y)*math.Sqrt2/2, (y-x)*math.Sqrt2/2
+		body := math.Abs(x) <= 0.3 && y >= -0.72 && y <= 0.06
+		if kind == "pin" {
+			body = line(-0.28, -0.7, -0.28, 0.06) || line(0.28, -0.7, 0.28, 0.06)
+		}
+		return body || line(-0.44, -0.74, 0.44, -0.74) || line(-0.56, 0.12, 0.56, 0.12) || line(0, 0.12, 0, 0.88)
 	case "more":
 		return math.Hypot(math.Abs(math.Abs(x)-0.29)-0.29, y) <= 0.15
 	}

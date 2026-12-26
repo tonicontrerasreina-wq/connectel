@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -217,6 +216,16 @@ func runOrganizeHit(h hitRect) bool {
 		toggleHidden(h.Text)
 	case "game_collections":
 		chooseGameCollections(h.Text, h.R)
+	case "collection_toggle":
+		toggleGameCollection(h.Text, h.Action)
+	case "collection_new":
+		askName("Nueva colección", "", func(name string) error { return createCollection(name, h.Action) })
+	case "collection_rename":
+		askName("Cambiar el nombre", h.Text, func(name string) error { return renameCollection(h.Text, name) })
+	case "collection_delete":
+		deleteCollection(h.Text)
+	case "sidebar_pin":
+		togglePinnedEntry(h.Text)
 	default:
 		return false
 	}
@@ -225,31 +234,30 @@ func runOrganizeHit(h hitRect) bool {
 
 func chooseGameCollections(key string, anchor rect) {
 	keys := keysOfGame(key)
-	var labels []string
+	var items []gameCardAction
 	for _, c := range vaultPrefs.Collections {
 		mark := "      "
 		if inList(c.Games, keys) {
 			mark = "✓  "
 		}
-		labels = append(labels, mark+strings.ReplaceAll(c.Name, "&", "&&"))
+		items = append(items, gameCardAction{label: mark + c.Name, key: "collection_toggle", text: c.Name, action: key})
 	}
-	labels = append(labels, "Nueva colección…")
-	chosen := trackMenu(labels, -1, &anchor)
-	switch {
-	case chosen < 0:
-	case chosen == len(vaultPrefs.Collections):
-		askName("Nueva colección", "", func(name string) error { return createCollection(name, key) })
-	default:
-		next, added := vaultPrefs, false
-		next.Collections = cloneCollections()
-		c := &next.Collections[chosen]
-		c.Games, added = toggled(c.Games, keys)
-		message := "Quitado de " + c.Name
-		if added {
-			message = "Añadido a " + c.Name
+	openMenu(append(items, gameCardAction{label: "+  Nueva colección", key: "collection_new", action: key}), anchor)
+}
+
+func toggleGameCollection(name, key string) {
+	next, added := vaultPrefs, false
+	next.Collections = cloneCollections()
+	for i := range next.Collections {
+		if c := &next.Collections[i]; c.Name == name {
+			c.Games, added = toggled(c.Games, keysOfGame(key))
 		}
-		saveLibraryLists(next, message)
 	}
+	message := "Quitado de " + name
+	if added {
+		message = "Añadido a " + name
+	}
+	saveLibraryLists(next, message)
 }
 
 func validCollectionName(name, current string) error {
@@ -274,11 +282,18 @@ func createCollection(name, key string) error {
 		created.Games = keysOfGame(key)
 	}
 	next.Collections = append(cloneCollections(), created)
+	next.CollectionsOpen = true // So it is seen in the sidebar.
 	saveLibraryLists(next, "Colección "+name+" creada")
 	if key == "" {
 		showLibraryFilter(collectionPrefix + name)
 	}
 	return nil
+}
+
+func currentLibraryFilter() string {
+	ns.RLock()
+	defer ns.RUnlock()
+	return ns.Filter
 }
 
 func showLibraryFilter(filter string) {
@@ -291,62 +306,21 @@ func showLibraryFilter(filter string) {
 	pInvalidateRect.Call(mainHWND, 0, 0)
 }
 
-// chooseCollection is the menu of the "Colecciones" entry of the sidebar.
-func chooseCollection(anchor rect) {
-	type entry struct {
-		label string
-		run   func()
-	}
-	var entries []entry
-	ns.RLock()
-	current := ns.Filter
-	ns.RUnlock()
-	checked := -1
-	add := func(label, filter string) {
-		if filter == current {
-			checked = len(entries)
-		}
-		label = fmt.Sprintf("%s (%d)", strings.ReplaceAll(translateUI(label), "&", "&&"), librarySourcesCache.counts[filter])
-		entries = append(entries, entry{label, func() { showLibraryFilter(filter) }})
-	}
-	for _, c := range vaultPrefs.Collections {
-		add(c.Name, collectionPrefix+c.Name)
-	}
-	if len(vaultPrefs.OwnGames) > 0 || current == localSource {
-		add("Juegos de mi PC", localSource)
-	}
-	if len(vaultPrefs.Hidden) > 0 || current == filterHidden {
-		add("Juegos ocultos", filterHidden)
-	}
-	entries = append(entries, entry{"Nueva colección…", func() {
-		askName("Nueva colección", "", func(name string) error { return createCollection(name, "") })
-	}}, entry{"Añadir un juego de mi PC…", chooseOwnGame})
-	if name, ok := strings.CutPrefix(current, collectionPrefix); ok {
-		entries = append(entries, entry{"Cambiar el nombre…", func() {
-			askName("Cambiar el nombre", name, func(value string) error { return renameCollection(name, value) })
-		}}, entry{"Eliminar esta colección", func() { deleteCollection(name) }})
-	}
-	labels := make([]string, len(entries))
-	for i, e := range entries {
-		labels[i] = e.label
-	}
-	if chosen := trackMenu(labels, checked, &anchor); chosen >= 0 && chosen < len(entries) {
-		entries[chosen].run()
-	}
-}
-
 func renameCollection(old, name string) error {
 	if err := validCollectionName(name, old); err != nil {
 		return err
 	}
 	next := vaultPrefs
-	next.Collections = cloneCollections()
+	next.Collections, next.PinnedEntries = cloneCollections(), slices.Clone(vaultPrefs.PinnedEntries)
 	for i := range next.Collections {
 		if next.Collections[i].Name == old {
 			next.Collections[i].Name = name
 		}
 	}
-	if saveLibraryLists(next, "Nombre cambiado") {
+	if at := slices.Index(next.PinnedEntries, collectionPrefix+old); at >= 0 {
+		next.PinnedEntries[at] = collectionPrefix + name
+	}
+	if saveLibraryLists(next, "Nombre cambiado") && currentLibraryFilter() == collectionPrefix+old {
 		showLibraryFilter(collectionPrefix + name)
 	}
 	return nil
@@ -358,7 +332,8 @@ func deleteCollection(name string) {
 	}
 	next := vaultPrefs
 	next.Collections = slices.DeleteFunc(cloneCollections(), func(c gameCollection) bool { return c.Name == name })
-	if saveLibraryLists(next, "Colección eliminada") {
+	next.PinnedEntries = slices.DeleteFunc(slices.Clone(vaultPrefs.PinnedEntries), func(key string) bool { return key == collectionPrefix+name })
+	if saveLibraryLists(next, "Colección eliminada") && currentLibraryFilter() == collectionPrefix+name {
 		showLibraryFilter("all")
 	}
 }

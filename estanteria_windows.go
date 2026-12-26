@@ -577,7 +577,7 @@ func drawShelfBook(hdc uintptr, r rect, card cachedCardActions, level float64, o
 		entry = shelfBook{s, sign}
 		shelf.books[key] = entry
 	}
-	blendRoundedSurface(hdc, r, entry.surface)
+	blendOpaqueCard(hdc, r, entry.surface)
 	if settled {
 		glow := cachedHoverLevel(glassHoverLevel(r))
 		strokeRound(hdc, r, glassMix(cLine, rgb(255, 255, 255), 0.2+0.18*level+0.5*glow*(1-level)), 1, shelfRadius)

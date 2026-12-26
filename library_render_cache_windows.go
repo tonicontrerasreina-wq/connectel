@@ -287,7 +287,17 @@ type staticGameCard struct {
 	url     string
 	title   string
 	missing bool // No picture to wait for.
+	flat    *glassSurface // The card with its outline and buttons, at rest.
+	sign    string        // Buttons painted in flat.
 }
+
+func (c staticGameCard) close() {
+	c.surface.close()
+	c.flat.close()
+}
+
+// Enough for a large library: painting a card again costs far more than its memory.
+const staticGameCardLimit = 220
 
 var staticGameCards = map[string]staticGameCard{}
 var paintingStaticCard bool
@@ -366,44 +376,186 @@ func cardHoverValue(key string, hovered bool) float64 {
 	return value
 }
 
-func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
+// preparedGameCard returns the painted card, painting it only when something
+// that it shows has changed.
+func preparedGameCard(w, h int, game groupedFolder) (staticGameCard, bool) {
+	key := catalogKey(game.gameFolder)
+	entry, found := staticGameCards[key]
+	sized := found && entry.surface.width == w && entry.surface.height == h
+	if scrollAnimating && sized && entry.cover != 0 {
+		return entry, true // It is checked again when the page stops.
+	}
 	for _, variant := range game.Variants {
 		requestGameMetadata(variant)
 	}
-	target := groupedCardCover(game, int(bounds.Right-bounds.Left)-4, 138)
+	target := groupedCardCover(game, w-4, 138)
 	art := bitmapVersion(getArtwork(target))
 	title, missing := gameDisplayName(game.gameFolder), art == 0 && cardCoverMissing(target)
+	if sized && entry.title == title && reflect.DeepEqual(entry.game, game) {
+		// A picture that left the memory is still on the painted card.
+		if entry.cover != 0 && (art == 0 || entry.url == target) || entry.url == target && entry.cover == art && entry.missing == missing {
+			return entry, true
+		}
+	}
+	if found {
+		entry.close()
+		delete(staticGameCards, key)
+	} else if len(staticGameCards) >= staticGameCardLimit {
+		for oldKey, old := range staticGameCards {
+			old.close()
+			delete(staticGameCards, oldKey)
+			delete(cardHoverAnimations, oldKey)
+			break
+		}
+	}
+	surface := makeGlassSurface(w, h, nil)
+	if surface == nil {
+		return staticGameCard{}, false
+	}
+	local := rect{0, 0, int32(w), int32(h)}
+	fill(surface.dc, local, cBG)
+	paintingStaticCard = true
+	drawGameFolderCard(surface.dc, local, game)
+	paintingStaticCard = false
+	maskRoundedSurface(surface, 24)
+	entry = staticGameCard{surface: surface, game: game, url: target, cover: art, title: title, missing: missing}
+	staticGameCards[key] = entry
+	return entry, true
+}
+
+// cardAtRest tells whether nothing of the card is animated or highlighted.
+func cardAtRest(key string, bounds rect) bool {
+	inside := func(r rect) bool {
+		return r.Left < bounds.Right && r.Right > bounds.Left && r.Top < bounds.Bottom && r.Bottom > bounds.Top
+	}
+	if inRect(int(glassMouse.X), int(glassMouse.Y), bounds) || cardMenu.open && inside(cardMenu.anchor) {
+		return false
+	}
+	if time.Since(glassChanged) < 200*time.Millisecond && glassPrevious != (rect{}) && inside(glassPrevious) {
+		return false
+	}
+	state, moving := cardHoverAnimations[key]
+	return !moving || state.target == 0 && time.Since(state.started) >= 200*time.Millisecond
+}
+
+// drawLibraryCard paints a card with its buttons. At rest it is a single copy
+// of a finished picture, which keeps scrolling smooth.
+func drawLibraryCard(hdc uintptr, r rect, card cachedCardActions, top, bottom int) {
+	var visible, menu []gameCardAction
+	if card.telegram.Source == "telegram" {
+		visible, menu = telegramCardActions(card.telegram, localFiles(card.telegram), card.installs, card.installed, card.installing)
+		menu = withOrganize(menu, card.telegram)
+	} else {
+		visible, menu = providerCardActions(card.game.gameFolder)
+		menu = withOrganize(menu, card.game.gameFolder)
+	}
+	if flat := restingCardSurface(r, card.game, visible, menu); flat != nil {
+		blendOpaqueCard(hdc, r, flat)
+		drawCardActions(0, r, top, bottom, visible, menu)
+		return
+	}
+	drawCachedGameCard(hdc, r, card.game)
+	activateCardButtons(card.game.gameFolder, r)
+	drawCardActions(hdc, r, top, bottom, visible, menu)
+	activeCardBounds, activeCardLevel = rect{}, 0
+}
+
+func restingCardSurface(r rect, game groupedFolder, visible, menu []gameCardAction) *glassSurface {
+	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
 	key := catalogKey(game.gameFolder)
+	if w <= 0 || h <= 0 || !cardAtRest(key, r) {
+		return nil
+	}
+	entry, ok := preparedGameCard(w, h, game)
+	if !ok {
+		return nil
+	}
+	sign := "|"
+	if len(menu) > 0 {
+		sign = "⋯|"
+	}
+	for _, action := range visible {
+		sign += action.key + action.label + "|"
+	}
+	if entry.flat != nil && entry.sign == sign {
+		return entry.flat
+	}
+	if entry.flat == nil {
+		if entry.flat = makeGlassSurface(w, h, nil); entry.flat == nil {
+			return nil
+		}
+	}
+	local := rect{0, 0, int32(w), int32(h)}
+	pBitBlt.Call(entry.flat.dc, 0, 0, uintptr(w), uintptr(h), entry.surface.dc, 0, 0, srccopy)
+	strokeRound(entry.flat.dc, local, glassMix(cLine, cText, 0.12), 1, 24)
+	quick, provider, choices := quickDownloadHits, providerHits, cardMenuChoices
+	paintingStaticCard = true
+	drawCardActions(entry.flat.dc, local, 0, h, visible, menu)
+	paintingStaticCard = false
+	quickDownloadHits, providerHits, cardMenuChoices = quick, provider, choices
+	entry.sign = sign
+	staticGameCards[key] = entry
+	return entry.flat
+}
+
+// ---- Cards ahead of the scroll ---------------------------------------------
+
+const cardWarmTimer = 41
+
+// cardWarm paints the cards that are still out of sight, one per tick while
+// nothing moves, so that scrolling only copies finished pictures.
+var cardWarm struct {
+	view         []cachedCardActions
+	w, h         int
+	next, rounds int
+	waiting      bool // Some cover had not arrived in this round.
+	running      bool
+}
+
+func warmLibraryCards(view []cachedCardActions, w, h int) {
+	c := &cardWarm
+	if mainHWND == 0 || len(view) == 0 || len(c.view) == len(view) && &c.view[0] == &view[0] && c.w == w && c.h == h {
+		return
+	}
+	c.view, c.w, c.h, c.next, c.rounds, c.waiting = view, w, h, 0, 0, false
+	if !c.running {
+		c.running = true
+		pSetTimer.Call(mainHWND, cardWarmTimer, 15, 0)
+	}
+}
+
+func warmNextCard() {
+	c := &cardWarm
+	if scrollAnimating || detailGame != nil || settingsVisible || telegramView != "" {
+		return
+	}
+	limit := min(len(c.view), staticGameCardLimit)
+	for started := time.Now(); c.next < limit && time.Since(started) < 2*time.Millisecond; c.next++ {
+		entry, ok := preparedGameCard(c.w, c.h, c.view[c.next].game)
+		c.waiting = c.waiting || ok && entry.cover == 0 && !entry.missing
+	}
+	if c.next < limit {
+		return
+	}
+	if c.rounds++; c.waiting && c.rounds < 60 {
+		c.next, c.waiting = 0, false
+		pSetTimer.Call(mainHWND, cardWarmTimer, 250, 0)
+		return
+	}
+	c.running = false
+	pKillTimer.Call(mainHWND, cardWarmTimer)
+}
+
+func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	w, h := int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top)
 	if w <= 0 || h <= 0 {
 		return
 	}
-	entry := staticGameCards[key]
-	if entry.surface == nil || entry.surface.width != w || entry.surface.height != h ||
-		entry.url != target || entry.cover != art || entry.title != title || entry.missing != missing || !reflect.DeepEqual(entry.game, game) {
-		if len(staticGameCards) >= 96 && entry.surface == nil {
-			for oldKey, old := range staticGameCards {
-				old.surface.close()
-				delete(staticGameCards, oldKey)
-				delete(cardHoverAnimations, oldKey)
-				break
-			}
-		}
-		entry.surface.close()
-		delete(staticGameCards, key)
-		surface := makeGlassSurface(w, h, nil)
-		if surface == nil {
-			drawGameFolderCard(hdc, bounds, game)
-			return
-		}
-		local := rect{0, 0, int32(w), int32(h)}
-		fill(surface.dc, local, cBG)
-		paintingStaticCard = true
-		drawGameFolderCard(surface.dc, local, game)
-		paintingStaticCard = false
-		maskRoundedSurface(surface, 24)
-		entry = staticGameCard{surface: surface, game: game, url: target, cover: art, title: title, missing: missing}
-		staticGameCards[key] = entry
+	key := catalogKey(game.gameFolder)
+	entry, ok := preparedGameCard(w, h, game)
+	if !ok {
+		drawGameFolderCard(hdc, bounds, game)
+		return
 	}
 	level := 0.0
 	buttonArea := rect{bounds.Left + 12, bounds.Bottom - 48, bounds.Right - 12, bounds.Bottom - 10}

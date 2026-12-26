@@ -215,7 +215,11 @@ func goBack() bool {
 }
 
 func navigate(action string) {
-	if namePrompt.accept != nil || sortMenuOpen || cardMenu.open || notificationPanelOpen {
+	if cardMenu.open && namePrompt.accept == nil {
+		moveCardMenu(action)
+		return
+	}
+	if namePrompt.accept != nil || sortMenuOpen || notificationPanelOpen {
 		return
 	}
 	dx, dy := map[string]int{"left": -1, "right": 1}[action], map[string]int{"up": -1, "down": 1}[action]
@@ -258,6 +262,11 @@ func libraryTabs() []string {
 	for _, source := range []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"} {
 		if vaultSourceEnabled(source) {
 			tabs = append(tabs, source)
+		}
+	}
+	for _, entry := range collectionEntries("") {
+		if pinnedEntry(entry.key) || vaultPrefs.CollectionsOpen {
+			tabs = append(tabs, entry.key)
 		}
 	}
 	return append(tabs, "downloads")

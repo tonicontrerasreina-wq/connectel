@@ -155,7 +155,7 @@ func disposeGlass() {
 	smoothStrokes = map[[5]int]*glassSurface{}
 	frameBuffer.close()
 	for _, card := range staticGameCards {
-		card.surface.close()
+		card.close()
 	}
 	scaledBackdrop.close()
 	for _, s := range platformIconSurfaces {
@@ -339,9 +339,16 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 			lists = [][]hitRect{providerHits, quickDownloadHits, actionHits, sidebarHits, folderHits, cardHits}
 		}
 	}
-	found := false
+	found, small := false, rect{}
 	for _, list := range lists {
 		for _, hit := range list {
+			if hit.Key == "sidebar_pin" || hit.Key == "sidebar_more" {
+				// Part of its row, which keeps its own light.
+				if inRect(x, y, hit.R) {
+					small = hit.R
+				}
+				continue
+			}
 			if inRect(x, y, hit.R) {
 				next = hit.R
 				found = true
@@ -354,6 +361,10 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 	}
 	if !occluded && downloadNoticeHit.job != "" && inRect(x, y, downloadNoticeHit.bounds) {
 		next = downloadNoticeHit.bounds
+	}
+	if small != sidebar.under {
+		sidebar.under = small
+		pInvalidateRect.Call(hwnd, 0, 0)
 	}
 	if next != glassHover {
 		glassPrevious, glassHover = glassHover, next
@@ -378,6 +389,16 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 		glassTracking = true
 	}
 }
+// resumeHover lights up what is under the pointer once the page stops.
+func resumeHover(hwnd uintptr) {
+	glassMouseMove(hwnd, int(glassMouse.X), int(glassMouse.Y))
+	glassChanged = time.Now()
+	if !glassAnimating {
+		glassAnimating = true
+		pSetTimer.Call(hwnd, glassAnimationTimer, wheelFrameInterval(hwnd), 0)
+	}
+}
+
 func glassTimer(hwnd uintptr) {
 	glassLightPoint = glassMouse
 	pInvalidateRect.Call(hwnd, 0, 0)

@@ -22,7 +22,7 @@ func (a gameCardAction) hit(r rect) hitRect {
 		g := a.game
 		return hitRect{R: r, Key: g.Source, Text: g.Name, SourceID: g.SourceID, LauncherID: g.LauncherID, Action: a.action}
 	}
-	return hitRect{R: r, Key: a.key, Text: a.text}
+	return hitRect{R: r, Key: a.key, Text: a.text, Action: a.action}
 }
 
 // telegramCardActions splits the options of a Telegram game between the card
@@ -101,13 +101,16 @@ func drawProviderActions(hdc uintptr, card rect, game gameFolder, top, bottom in
 	drawCardActions(hdc, card, top, bottom, visible, withOrganize(menu, game))
 }
 
+// Without a surface it only registers where the buttons are.
 func drawCardActions(hdc uintptr, card rect, top, bottom int, visible, menu []gameCardAction) {
 	left, right := card.Left+14, card.Right-14
 	y := card.Bottom - 46
 	if len(menu) > 0 {
 		button := rect{right - 34, y, right, y + 34}
 		right -= 42
-		drawMoreButton(hdc, button)
+		if hdc != 0 {
+			drawMoreButton(hdc, button)
+		}
 		quickDownloadHits = append(quickDownloadHits, hitRect{R: visibleCardRect(button, top, bottom), Key: "card_menu", ID: int64(len(cardMenuChoices))})
 		cardMenuChoices = append(cardMenuChoices, menu)
 	}
@@ -117,10 +120,14 @@ func drawCardActions(hdc uintptr, card rect, top, bottom int, visible, menu []ga
 		button := rect{left, y, left + width, y + 34}
 		left += width + 8
 		if action.key == "installing" {
-			drawButton(hdc, button, action.label, false)
+			if hdc != 0 {
+				drawButton(hdc, button, action.label, false)
+			}
 			continue
 		}
-		if action.primary {
+		if hdc == 0 {
+			// Already painted.
+		} else if action.primary {
 			drawGameActionButton(hdc, button, action.label)
 		} else {
 			drawQuietActionButton(hdc, button, action.label)
@@ -167,6 +174,9 @@ var cardMenuChoices [][]gameCardAction
 
 var cardMenu struct {
 	open           bool
+	page           bool // Opened from the page of a game.
+	first, rows    int  // Part of a long list that is on screen.
+	focus          int  // Chosen with the keyboard or the gamepad, or -1.
 	anchor, bounds rect
 	items          []gameCardAction
 	hits           []hitRect
@@ -176,9 +186,64 @@ func openCardMenu(index int, anchor rect) {
 	if index < 0 || index >= len(cardMenuChoices) {
 		return
 	}
-	cardMenu.open, cardMenu.anchor = true, anchor
-	cardMenu.items = append([]gameCardAction(nil), cardMenuChoices[index]...)
+	openMenu(append([]gameCardAction(nil), cardMenuChoices[index]...), anchor)
+}
+
+func openMenu(items []gameCardAction, anchor rect) {
+	cardMenu.open, cardMenu.anchor, cardMenu.items = true, anchor, items
+	cardMenu.page, cardMenu.first, cardMenu.focus = detailGame != nil, 0, -1
 	pInvalidateRect.Call(mainHWND, 0, 0)
+}
+
+func moveCardMenu(action string) {
+	last := len(cardMenu.items) - 1
+	switch action {
+	case "down":
+		cardMenu.focus = min(last, cardMenu.focus+1)
+	case "up":
+		cardMenu.focus = max(0, cardMenu.focus-1)
+	case "accept", "play":
+		if cardMenu.focus >= 0 && cardMenu.focus <= last {
+			runCardMenuItem(cardMenu.focus)
+		}
+		return
+	default:
+		return
+	}
+	cardMenu.first = max(min(cardMenu.first, cardMenu.focus), cardMenu.focus-cardMenu.rows+1)
+	pInvalidateRect.Call(mainHWND, 0, 0)
+}
+
+// scrollCardMenu moves a list that does not fit in the window.
+func scrollCardMenu(delta int) bool {
+	if !cardMenu.open || len(cardMenu.items) <= cardMenu.rows {
+		return false
+	}
+	step := 1
+	if delta > 0 {
+		step = -1
+	}
+	cardMenu.first = max(0, min(len(cardMenu.items)-cardMenu.rows, cardMenu.first+step))
+	pInvalidateRect.Call(mainHWND, 0, 0)
+	return true
+}
+
+func runCardMenuItem(index int) {
+	item, anchor := cardMenu.items[index], cardMenu.anchor
+	closeCardMenu()
+	if item.key == "installing" {
+		return
+	}
+	switch item.key {
+	case "executable_choose":
+		selectGameExecutable(item.game)
+	case "executable_remove":
+		storeGameExecutable(item.game, noExecutable, "Este juego ya no tiene ejecutable. El archivo sigue en tu disco.")
+	case "provider":
+		runProviderHit(item.hit(anchor))
+	default:
+		runQuickHit(item.hit(anchor))
+	}
 }
 
 func closeCardMenu() {
@@ -201,27 +266,30 @@ func cardMenuRect(anchor rect, items, width, w, h int) rect {
 
 func drawCardMenu(hdc uintptr, w, h int) {
 	cardMenu.hits = nil
-	if !cardMenu.open || detailGame != nil || settingsVisible || telegramView != "" {
+	if !cardMenu.open || cardMenu.page != (detailGame != nil) || settingsVisible || telegramView != "" {
 		cardMenu.open = false
 		return
 	}
 	width := 180
+	cardMenu.rows = max(1, min(len(cardMenu.items), (h-36)/40))
+	cardMenu.first = max(0, min(len(cardMenu.items)-cardMenu.rows, cardMenu.first))
 	for _, item := range cardMenu.items {
 		width = max(width, textWidth(hdc, translateUI(item.label), fontBody)+44)
 	}
-	r := cardMenuRect(cardMenu.anchor, len(cardMenu.items), min(width, w-24), w, h)
+	r := cardMenuRect(cardMenu.anchor, cardMenu.rows, min(width, w-24), w, h)
 	cardMenu.bounds = r
 	roundFill(hdc, rect{r.Left + 3, r.Top + 5, r.Right + 3, r.Bottom + 5}, glassMix(cBG, cPanel, 0.3), 20)
 	roundFill(hdc, r, cPanel, 20)
 	strokeRound(hdc, r, glassMix(cLine, cAccent2, 0.24), 1, 20)
-	for i, item := range cardMenu.items {
-		y := r.Top + 6 + int32(i)*40
+	for i := cardMenu.first; i < cardMenu.first+cardMenu.rows; i++ {
+		item := cardMenu.items[i]
+		y := r.Top + 6 + int32(i-cardMenu.first)*40
 		row := rect{r.Left + 6, y + 1, r.Right - 6, y + 39}
 		color := cText
 		if item.danger {
 			color = cDanger
 		}
-		if inRect(int(glassMouse.X), int(glassMouse.Y), row) {
+		if i == cardMenu.focus || inRect(int(glassMouse.X), int(glassMouse.Y), row) {
 			roundFill(hdc, row, glassMix(cPanel2, color, 0.12), 14)
 		}
 		text(hdc, item.label, rect{row.Left + 14, row.Top, row.Right - 10, row.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -238,15 +306,10 @@ func handleCardMenuClick(x, y int, dbl bool) bool {
 		if !inRect(x, y, hit.R) {
 			continue
 		}
-		item, anchor := cardMenu.items[hit.ID], cardMenu.anchor
-		closeCardMenu()
-		if dbl || item.key == "installing" {
-			return true
-		}
-		if item.key == "provider" {
-			runProviderHit(item.hit(anchor))
+		if dbl {
+			closeCardMenu()
 		} else {
-			runQuickHit(item.hit(anchor))
+			runCardMenuItem(int(hit.ID))
 		}
 		return true
 	}

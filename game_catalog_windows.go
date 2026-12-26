@@ -82,7 +82,9 @@ func catalogPath(key, ext string) string {
 	sum := sha256.Sum256([]byte(key))
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), "TelegramFileDownloader", "artwork", fmt.Sprintf("%x.%s", sum, ext))
 }
-func cleanGameTitle(name string) string {
+func cleanGameTitle(name string) string { return cleanTitles.get(name, readCleanTitle) }
+
+func readCleanTitle(name string) string {
 	name = html.UnescapeString(name)
 	name = downloadSuffix.ReplaceAllString(name, "")
 	for {
@@ -128,7 +130,9 @@ func readableTitle(g gameFolder) string {
 
 var titleAccents = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n")
 
-func normalizedGameTitle(name string) string {
+func normalizedGameTitle(name string) string { return normalTitles.get(name, readNormalTitle) }
+
+func readNormalTitle(name string) string {
 	name = strings.ToLower(cleanGameTitle(name))
 	name = strings.ReplaceAll(name, "&", "and")
 	name = titleAccents.Replace(name)
@@ -141,7 +145,9 @@ func normalizedGameTitle(name string) string {
 }
 
 // A translated article is interchangeable only if both titles have one.
-func articleTitleKey(name string) string {
+func articleTitleKey(name string) string { return articleTitles.get(name, readArticleTitle) }
+
+func readArticleTitle(name string) string {
 	words := strings.Fields(strings.ToLower(cleanGameTitle(name)))
 	if len(words) > 1 {
 		switch words[0] {
@@ -152,10 +158,8 @@ func articleTitleKey(name string) string {
 	return ""
 }
 func sameGameTitle(a, b string) bool {
-	left, right := strings.Fields(strings.ToLower(cleanGameTitle(a))), strings.Fields(strings.ToLower(cleanGameTitle(b)))
-	articles := map[string]bool{"the": true, "los": true, "las": true, "el": true, "la": true, "le": true, "les": true}
-	if len(left) > 1 && len(right) > 1 && articles[left[0]] && articles[right[0]] {
-		a, b = strings.Join(left[1:], " "), strings.Join(right[1:], " ")
+	if left, right := articleTitleKey(a), articleTitleKey(b); left != "" && right != "" {
+		return left == right
 	}
 	a, b = normalizedGameTitle(a), normalizedGameTitle(b)
 	return a != "" && a == b
@@ -163,7 +167,9 @@ func sameGameTitle(a, b string) bool {
 
 // Store titles may include a publisher, a Roman numeral or a descriptive
 // subtitle absent from a Telegram filename. Keep edition/sequel matching strict.
-func storeTitleKey(s string) string {
+func storeTitleKey(s string) string { return storeTitles.get(s, readStoreTitle) }
+
+func readStoreTitle(s string) string {
 	s = strings.ToLower(cleanGameTitle(s))
 	s = strings.ReplaceAll(s, "’", "'")
 	s = strings.NewReplacer("assassins's", "assassin's", "marvel's ", "", "®", "", "™", "").Replace(s)
@@ -1130,6 +1136,7 @@ func requestGameMetadata(g gameFolder) bool {
 				writeArtworkCache(catalogPath(key, "json"), encoded)
 			}
 		}
+		m = sharpGameMetadata(g.Name, m)
 		catalogState.Lock()
 		catalogState.data[key] = m
 		catalogState.Unlock()
@@ -1155,33 +1162,18 @@ func knownGameplayScreenshots(name string) []string {
 	switch normalizedGameTitle(name) {
 	case "fortnite":
 		return []string{
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105bo.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtmq.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtms.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105bt.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105br.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtmw.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105bs.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105bq.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtmt.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtmv.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sc105bu.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/scvtmr.jpg",
-		}
-	case "thelegendofzeldaocarinaoftime":
-		return []string{
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeag.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeah.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeap.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeai.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeaj.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeaf.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeak.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeal.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeam.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeaq.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckeae.jpg",
-			"https://images.igdb.com/igdb/image/upload/t_screenshot_huge/sckear.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105bo.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtmq.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtms.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105bt.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105br.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtmw.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105bs.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105bq.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtmt.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtmv.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/sc105bu.jpg",
+			"https://images.igdb.com/igdb/image/upload/t_1080p/scvtmr.jpg",
 		}
 	case "basementtotheskydemo":
 		// The demo's own store listing has only one capture. These are additional

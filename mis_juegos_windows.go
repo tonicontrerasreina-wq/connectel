@@ -269,6 +269,7 @@ func addOwnGame(game ownGame) {
 	next := vaultPrefs
 	next.OwnGames = slices.DeleteFunc(slices.Clone(vaultPrefs.OwnGames), func(old ownGame) bool { return strings.EqualFold(old.Path, game.Path) })
 	next.OwnGames = append(next.OwnGames, game)
+	next.CollectionsOpen = next.CollectionsOpen || !pinnedEntry(localSource)
 	saveLibraryLists(next, game.Name+" añadido a tu biblioteca")
 }
 

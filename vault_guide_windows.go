@@ -36,7 +36,7 @@ var vaultGuides = map[string]vaultGuide{
 		"Para un juego portátil, extrae los archivos en una subcarpeta con el nombre del juego dentro de Juegos de carpeta.",
 		"Si usa instalador, selecciona como destino una subcarpeta de Juegos instalados con instalador.",
 		"Connectel busca el ejecutable dentro de las subcarpetas. Cuando lo encuentra, aparece Jugar.",
-		"Si hay varias opciones o la carpeta tiene otro nombre, abre la ficha del juego y pulsa Elegir ejecutable.",
+		"Si hay varias opciones o la carpeta tiene otro nombre, abre la ficha del juego y pulsa Elegir ejecutable. Después podrás cambiarlo o quitarlo ahí mismo.",
 	}},
 	"ubisoft": {"Descargar Ubisoft Connect", "https://www.ubisoft.com/en-gb/ubisoft-connect/download", []string{
 		"Instala Ubisoft Connect PC e inicia sesión.",

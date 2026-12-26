@@ -1128,9 +1128,12 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		if sortMenuOpen {
 			return 0
 		}
-		closeCardMenu()
 		delta := int(int16((wparam >> 16) & 0xffff))
-		if delta == 0 {
+		if delta == 0 || scrollCardMenu(delta) {
+			return 0
+		}
+		closeCardMenu()
+		if scrollSidebar(delta) {
 			return 0
 		}
 		distance, animate := wheelPreferences(vaultScrollPage)
@@ -1345,12 +1348,22 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 					} else {
 						pInvalidateRect.Call(hwnd, 0, 0)
 					}
+					pUpdateWindow.Call(hwnd) // In this same refresh of the screen.
 				}
 			}
 			if !scrollAnimating {
 				pKillTimer.Call(hwnd, 3)
 				stopWheelClock()
+				resumeHover(hwnd)
 			}
+			return 0
+		}
+		if wparam == sidebarTimer {
+			sidebarTick(hwnd)
+			return 0
+		}
+		if wparam == cardWarmTimer {
+			warmNextCard()
 			return 0
 		}
 		if wparam == glassAnimationTimer {
@@ -1973,8 +1986,7 @@ func handleClick(x, y int, dbl bool) {
 	}
 	for _, h := range sidebarHits {
 		if inRect(x, y, h.R) {
-			if h.Key == "collections_menu" {
-				chooseCollection(h.R)
+			if handleSidebarHit(h, dbl) {
 				return
 			}
 			scrollAnimating = false
@@ -2490,6 +2502,7 @@ func quickDownloadGame(game string) {
 		setActionResult(errors.New("Selecciona un juego de Telegram."), "")
 		return
 	}
+	forgetRemovedExecutable(gameFolder{Name: game, Source: "telegram"})
 	go postDownload("/api/download-game", map[string]any{"game": game}, "Descarga de "+game+" iniciada en Connectel")
 }
 
@@ -2561,7 +2574,8 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	}
 	mouse := glassMouse
 	notificationSuppressBackgroundHover = notificationCoversPoint(int(mouse.X), int(mouse.Y))
-	if notificationSuppressBackgroundHover {
+	if notificationSuppressBackgroundHover || scrollAnimating {
+		// What passes under a still pointer does not light up while the page moves.
 		// The overlay owns this pointer position. Keep cards underneath from
 		// growing or lighting up while drawing the library and details.
 		glassMouse = point{-1000, -1000}
@@ -2671,73 +2685,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 	// category filters apply to that folder's files only.
 	y := 104
 	if currentGame == "" {
-		providers := []struct{ key, label string }{{"all", "Todos"}, {filterFavorites, "Favoritos"}, {"telegram", "Telegram"}, {"steam", "Steam"}, {"epic", "Epic Games"}, {"ubisoft", "Ubisoft"}, {"ea", "EA app"}, {"microsoft", "Microsoft Store"}, {"minecraft", "Minecraft Launcher"}}
-		counts := librarySourcesCache.counts
-		for _, c := range providers {
-			if !vaultSourceEnabled(c.key) || c.key == filterFavorites && !showsFavorites(currentFilter) {
-				continue
-			}
-			r := rect{14, int32(y), 196, int32(y + 42)}
-			if currentFilter == c.key {
-				roundFill(hdc, r, cPanel2, 20)
-				roundFill(hdc, rect{14, int32(y + 11), 18, int32(y + 31)}, cAction, 4)
-			}
-			labelColor := cMuted
-			if currentFilter != c.key && glassHoverLevel(r) > 0 {
-				drawGlassPanel(hdc, r, 16, 0)
-			}
-			if currentFilter == c.key {
-				labelColor = cText
-			}
-			if c.key == filterFavorites {
-				drawIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, "star", 19, labelColor)
-			} else if c.key == "all" {
-				drawIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, "grid", 18, labelColor)
-			} else {
-				drawProviderIcon(hdc, rect{28, int32(y + 11), 48, int32(y + 31)}, c.key)
-			}
-			font := fontBody
-			if c.key == "minecraft" || c.key == "microsoft" {
-				font = fontSmall
-			}
-			text(hdc, c.label, rect{54, int32(y), 166, int32(y + 42)}, font, labelColor, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			text(hdc, strconv.Itoa(counts[c.key]), rect{145, int32(y), 182, int32(y + 42)}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
-			sidebarHits = append(sidebarHits, hitRect{R: r, Key: c.key})
-			y += 48
-		}
-		{
-			// Collections open in a menu, so any number of them fits.
-			r := rect{14, int32(y), 196, int32(y + 42)}
-			label, color := "Colecciones", cMuted
-			if currentFilter == localSource || specialFilter(currentFilter) && currentFilter != filterFavorites {
-				label, color = libraryFilterLabel(currentFilter), cText
-				roundFill(hdc, r, cPanel2, 20)
-				roundFill(hdc, rect{14, int32(y + 11), 18, int32(y + 31)}, cAction, 4)
-			} else if glassHoverLevel(r) > 0 {
-				drawGlassPanel(hdc, r, 16, 0)
-			}
-			drawIcon(hdc, rect{28, r.Top, 48, r.Bottom}, "folder", 18, color)
-			text(hdc, label, rect{54, r.Top, 162, r.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			text(hdc, "▾", rect{160, r.Top, 184, r.Bottom}, fontSmall, cMuted, dtRight|dtVCenter|dtSingleLine)
-			sidebarHits = append(sidebarHits, hitRect{R: r, Key: "collections_menu"})
-			y += 48
-		}
-		r := rect{14, int32(max(y+8, h-62)), 196, int32(max(y+8, h-62) + 42)}
-		color := cMuted
-		if currentFilter == "downloads" {
-			roundFill(hdc, r, cPanel2, 20)
-			color = cText
-		} else if glassHoverLevel(r) > 0 {
-			drawGlassPanel(hdc, r, 16, 0)
-		}
-		drawIcon(hdc, rect{28, r.Top, 48, r.Bottom}, "download", 18, color)
-		text(hdc, "Descargas", rect{54, r.Top, 160, r.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine)
-		if active := len(activeNotificationJobs()); active > 0 {
-			badge := rect{160, r.Top + 10, 184, r.Top + 32}
-			roundFill(hdc, badge, cSignal, 12)
-			text(hdc, strconv.Itoa(active), badge, fontSmall, rgb(34, 4, 15), dtCenter|dtVCenter|dtSingleLine)
-		}
-		sidebarHits = append(sidebarHits, hitRect{R: r, Key: "downloads"})
+		drawSidebar(hdc, h, currentFilter)
 	} else {
 		cats := []struct{ key, label string }{
 			{"all", "Todos"}, {"video", "Vídeos"}, {"image", "Imágenes"}, {"audio", "Audio"}, {"document", "Documentos"}, {"archive", "Comprimidos"}, {"app", "Aplicaciones"}, {"other", "Otros"},
@@ -2940,19 +2888,14 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 					continue
 				}
 				r := rect{int32(x), int32(yCard), int32(x + cardW), int32(yCard + cardH)}
-				telegramGame, installs, installedProviders := entry.telegram, entry.installs, entry.installed
-				drawCachedGameCard(hdc, r, g)
-				activateCardButtons(g.gameFolder, r)
+				drawLibraryCard(hdc, r, entry, top, footer)
 				folderHits = append(folderHits, hitRect{R: visibleCardRect(r, top, footer), Key: g.Source, Text: g.Name, SourceID: g.SourceID})
-				if telegramGame.Source == "telegram" {
-					drawTelegramCardActions(hdc, r, top, footer, telegramGame, installs, installedProviders, entry.installing)
-				} else {
-					drawProviderActions(hdc, r, g.gameFolder, top, footer)
-				}
-				activeCardBounds, activeCardLevel = rect{}, 0
 				if libraryNav.shown && !libraryNav.inShelf && catalogKey(g.gameFolder) == libraryNav.key {
 					strokeRound(hdc, r, cAccent2, 3, 24)
 				}
+			}
+			if !scrollAnimating {
+				warmLibraryCards(view, cardW, cardH)
 			}
 			if len(view) == 0 {
 				msg := "Todavía no se han encontrado videojuegos."

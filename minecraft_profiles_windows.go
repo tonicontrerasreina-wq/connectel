@@ -172,7 +172,7 @@ func selectJavaProfile(bounds rect) bool {
 		javaProfile = profile
 		for key, card := range staticGameCards {
 			if card.game.Source == "minecraft" && card.game.SourceID == "java" {
-				card.surface.close()
+				card.close()
 				delete(staticGameCards, key)
 			}
 		}
