@@ -425,7 +425,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	if !ready || m.Cover == "" || m.Description == "" {
 		requestGameMetadata(g)
 	}
-	const top = 78
+	const nameY, top = 72, 132 // The name goes between the button and the captures.
 	bottom := h - 20
 	left, right := 32, w-32
 	contentW := max(1, right-left)
@@ -497,7 +497,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	infoX := panelX + 8
 	infoW := min(820, w-32-infoX)
 
-	// Panel: the whole artwork, with the logo or the name where it melts.
+	// Panel: the whole artwork, with the logo where it melts.
 	bannerH := bannerW * 32 / 100 // Usual shape, until it is loaded.
 	title := gameDisplayName(g)
 	backdrop := detailBackdropArt(g, m, bannerW)
@@ -515,16 +515,11 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			time.AfterFunc(1500*time.Millisecond, func() { pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0) })
 		}
 	}
-	titleW := infoW
-	titleFont, titleLine := fontMid, 52
-	titleLines := []string{title}
-	if textWidth(hdc, translateUI(title), fontMid) > titleW {
-		titleFont, titleLine = fontHero, 42
-		titleLines = strings.Split(wrapCardTitle(hdc, title, titleW, fontHero), "\n")
-	}
-	titleH := titleLine * len(titleLines)
+	titleH := 0
 	if logo != nil {
 		titleH = logo.height
+	} else if waitingLogo {
+		titleH = 52
 	}
 	if backdrop == nil && ready && len(pictures) == 0 {
 		bannerH = 0 // No artwork is expected.
@@ -649,14 +644,10 @@ func drawGameDetails(hdc uintptr, w, h int) {
 
 	drawDetailBanner(hdc, backdrop, panelX, top-scroll, bannerW, bannerH)
 	const single = dtSingleLine | dtVCenter | dtEndEllipsis
+	text(hdc, title, rect{int32(left), int32(nameY - scroll), int32(right), int32(nameY + 44 - scroll)}, fontHero, cText, single)
 	if logo != nil {
 		y := titleY - scroll
 		glassBlend(hdc, rect{int32(infoX), int32(y), int32(infoX + logo.width), int32(y + logo.height)}, logo, 255)
-	} else if !waitingLogo {
-		for i, value := range titleLines {
-			y := titleY + i*titleLine - scroll
-			text(hdc, value, rect{int32(infoX), int32(y), int32(infoX + titleW), int32(y + titleLine)}, titleFont, cText, single)
-		}
 	}
 	// The page scrolls up to the edge of the window and this button floats
 	// over it: painted last, but the first one to receive a click.
