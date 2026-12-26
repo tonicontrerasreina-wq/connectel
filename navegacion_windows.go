@@ -257,7 +257,7 @@ func libraryTabs() []string {
 			tabs = append(tabs, source)
 		}
 	}
-	return tabs
+	return append(tabs, "downloads")
 }
 
 func leavePages() {
@@ -293,7 +293,9 @@ const shortcutHelp = "Ctrl + F\tBuscar un juego\n" +
 	"← →\tCambiar de imagen en la ficha\n" +
 	"F5\tActualizar la biblioteca\n" +
 	"F11\tPantalla completa\n" +
-	"F1\tVer esta ayuda"
+	"F1\tVer esta ayuda\n\n" +
+	"También puedes usar un mando: cruceta o palanca para moverte, A para abrir, X para jugar, Y para favoritos, B para volver y LB / RB para cambiar de plataforma.\n\n" +
+	"Para añadir un juego de tu PC, arrastra su carpeta o su acceso directo a la ventana."
 
 func showShortcutHelp() {
 	pMessageBoxW.Call(mainHWND, uintptr(unsafe.Pointer(utf16(shortcutHelp))), uintptr(unsafe.Pointer(utf16(translateUI("Atajos de teclado")))), 0)

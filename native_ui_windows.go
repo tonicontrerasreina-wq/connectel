@@ -950,6 +950,7 @@ func runNativeWindow() error {
 
 	go pollBackend()
 	go pollDownloadJobs()
+	go pollGamepad()
 
 	var m msg
 	for {
@@ -1033,6 +1034,9 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		return 0
 	case wmDropFiles:
 		handleDrop(wparam)
+		return 0
+	case wmAppPad:
+		handlePad(int(wparam), lparam != 0)
 		return 0
 	case wmAppDrop:
 		finishDrop()
@@ -2581,6 +2585,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	drawLibrarySortMenu(mem, w, h)
 	drawCardMenu(mem, w, h)
 	drawNamePrompt(mem, w, h)
+	drawPadHint(mem, w, h)
 	if downloadNoticeHit.job == "" {
 		downloadCancelHit = downloadControl{}
 		downloadPauseHit = downloadControl{}
