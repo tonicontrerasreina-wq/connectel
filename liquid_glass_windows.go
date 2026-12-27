@@ -143,6 +143,7 @@ func (s *glassSurface) close() {
 	}
 }
 func disposeGlass() {
+	disposeCardZoom()
 	disposeIcons()
 	clearRoundedArtwork()
 	for _, s := range smoothFills {
@@ -228,6 +229,11 @@ func glassBlend(hdc uintptr, r rect, s *glassSurface, opacity byte) {
 }
 func glassClip(hdc uintptr, r rect, radius int32) uintptr {
 	saved, _, _ := pSaveDC.Call(hdc)
+	if scale := int32(zoomScale(hdc)); scale > 1 { // Regions use the pixels of the surface.
+		x, y := cardZoom.x, cardZoom.y
+		r = rect{(r.Left - x) * scale, (r.Top - y) * scale, (r.Right - x) * scale, (r.Bottom - y) * scale}
+		radius *= scale
+	}
 	region, _, _ := pGlassRegion.Call(uintptr(r.Left), uintptr(r.Top), uintptr(r.Right+1), uintptr(r.Bottom+1), uintptr(radius), uintptr(radius))
 	if region != 0 {
 		pGlassClip.Call(hdc, region, 1) // RGN_AND preserves the existing scroll clip.
@@ -412,7 +418,9 @@ func drawRoundedArtwork(hdc uintptr, r rect, target string, contain bool, radius
 	return drawRoundedArtworkMode(hdc, r, target, contain, false, radius)
 }
 func drawRoundedArtworkMode(hdc uintptr, r rect, target string, contain, stretch bool, radius int32) bool {
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	scale := zoomScale(hdc)
+	w, h := int(r.Right-r.Left)*scale, int(r.Bottom-r.Top)*scale
+	radius *= int32(scale)
 	if w <= 0 || h <= 0 {
 		return false
 	}
@@ -425,7 +433,7 @@ func drawRoundedArtworkMode(hdc uintptr, r rect, target string, contain, stretch
 	if cached, ok := roundedArtworkCache[key]; ok {
 		cached.used = roundedArtworkTick
 		roundedArtworkCache[key] = cached
-		blendRoundedSurface(hdc, r, cached.surface)
+		blendOpaqueCard(hdc, r, cached.surface)
 		return true
 	}
 	s := makeGlassSurface(w, h, nil)
@@ -433,7 +441,17 @@ func drawRoundedArtworkMode(hdc uintptr, r rect, target string, contain, stretch
 		return false
 	}
 	fill(s.dc, rect{0, 0, int32(w), int32(h)}, cPanel)
-	if !drawArtworkMode(s.dc, rect{0, 0, int32(w), int32(h)}, target, contain, stretch) {
+	if scale > 1 && !contain {
+		sx, sy, sw, sh := 0, 0, bmp.width, bmp.height
+		if !stretch && sw*h > sh*w {
+			sw = max(1, sh*w/h)
+			sx = (bmp.width - sw) / 2
+		} else if !stretch {
+			sh = max(1, sw*h/w)
+			sy = (bmp.height - sh) / 2
+		}
+		scaleBand(s, bmp, sx, sy, sw, sh)
+	} else if !drawArtworkMode(s.dc, rect{0, 0, int32(w), int32(h)}, target, contain, stretch) {
 		s.close()
 		return false
 	}

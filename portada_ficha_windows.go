@@ -434,7 +434,7 @@ func drawDetailCapture(hdc uintptr, r rect, target string, whole bool, radius in
 		detailCapture.surface.close()
 		detailCapture.surface, detailCapture.key = s, key
 	}
-	blendRoundedSurface(hdc, r, detailCapture.surface)
+	blendOpaqueCard(hdc, r, detailCapture.surface)
 	return true
 }
 

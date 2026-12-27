@@ -168,22 +168,28 @@ var sortOrderHints = []string{
 	"Los pendientes de instalar primero",
 }
 
+const sortButtonCaption = "Ordenar por"
+
+func librarySortButtonWidth(hdc uintptr) int32 {
+	return int32(textWidth(hdc, translateUI(sortButtonCaption), fontBody)+textWidth(hdc, translateUI(sortOrderLabel(vaultPrefs.SortOrder)), fontCardSmall)) + 90
+}
+
 func drawLibrarySortButton(hdc uintptr, r rect) {
-	base := cPanel2
+	level := cachedHoverLevel(glassHoverLevel(r))
 	if sortMenuOpen {
-		base = glassMix(cPanel2, cAccent2, 0.19)
-	} else if glassHoverLevel(r) > 0 {
-		base = glassMix(cPanel2, cAccent2, 0.10)
+		level = 1
 	}
-	roundFill(hdc, r, base, 15)
-	accentLevel := 0.16
-	if sortMenuOpen {
-		accentLevel = 0.7
+	roundFill(hdc, r, glassMix(cSearch, cAccent2, 0.12*level), 18)
+	if level > 0 {
+		strokeRound(hdc, r, glassMix(cLine, cAccent2, 0.55*level), 1, 18)
 	}
-	strokeRound(hdc, r, glassMix(cLine, cAccent2, accentLevel), 1, 15)
-	text(hdc, "Ordenar por", rect{r.Left + 16, r.Top + 1, r.Right - 16, r.Top + 17}, fontSmall, cMuted, dtLeft|dtVCenter|dtSingleLine)
-	// Give the larger font its full line height, including descenders such as g.
-	text(hdc, sortOrderLabel(vaultPrefs.SortOrder), rect{r.Left + 16, r.Top + 17, r.Right - 16, r.Bottom - 1}, fontCard, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	drawIcon(hdc, rect{r.Left + 13, r.Top, r.Left + 33, r.Bottom}, "sort", 16, glassMix(cMuted, cAccent2, 0.4+0.6*level))
+	x := r.Left + 41
+	const line = dtLeft | dtVCenter | dtSingleLine
+	text(hdc, sortButtonCaption, rect{x, r.Top, r.Right - 34, r.Bottom}, fontBody, cMuted, line)
+	x += int32(textWidth(hdc, translateUI(sortButtonCaption), fontBody)) + 7
+	text(hdc, sortOrderLabel(vaultPrefs.SortOrder), rect{x, r.Top, r.Right - 34, r.Bottom}, fontCardSmall, cText, line|dtEndEllipsis)
+	drawIcon(hdc, rect{r.Right - 30, r.Top + 1, r.Right - 14, r.Bottom + 1}, "opened", 12, glassMix(cMuted, cText, level))
 }
 
 func drawLibrarySortMenu(hdc uintptr, w, h int) {

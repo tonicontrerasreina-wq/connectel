@@ -288,12 +288,14 @@ type staticGameCard struct {
 	title   string
 	missing bool // No picture to wait for.
 	flat    *glassSurface // The card with its outline and buttons, at rest.
+	big     *glassSurface // The card in detail, for when it grows.
 	sign    string        // Buttons painted in flat.
 }
 
 func (c staticGameCard) close() {
 	c.surface.close()
 	c.flat.close()
+	c.big.close()
 }
 
 // Enough for a large library: painting a card again costs far more than its memory.
@@ -308,49 +310,6 @@ type cardHoverAnimation struct {
 }
 
 var cardHoverAnimations = map[string]cardHoverAnimation{}
-const cardHoverGrowth = 0.06
-var activeCardBounds rect
-var activeCardLevel float64
-var activeCardAnimations bool
-
-func activateCardButtons(game gameFolder, bounds rect) {
-	if sortMenuCoversPointer() {
-		activeCardBounds, activeCardLevel = rect{}, 0
-		activeCardAnimations = false
-		return
-	}
-	activeCardBounds = bounds
-	state := cardHoverAnimations[catalogKey(game)]
-	t := math.Min(1, math.Max(0, time.Since(state.started).Seconds()/0.20))
-	t = 1 - math.Pow(1-t, 3)
-	activeCardLevel = state.from + (state.target-state.from)*t
-	_, animations := wheelPreferences(0)
-	activeCardAnimations = animations
-	if !animations {
-		activeCardLevel = 0
-	}
-}
-func scaleCardButton(r rect) rect {
-	if activeCardBounds == (rect{}) || !activeCardAnimations {
-		return r
-	}
-	level := activeCardLevel
-	if inRect(int(glassMouse.X), int(glassMouse.Y), r) {
-		level = 1
-	}
-	// When leaving a button for its own card, keep the button at the
-	// enlarged size until the card catches up, instead of shrinking it first.
-	if r == glassPrevious && inRect(int(glassMouse.X), int(glassMouse.Y), activeCardBounds) && time.Since(glassChanged) < 200*time.Millisecond {
-		level = 1
-	}
-	if level <= 0 {
-		return r
-	}
-	scale := 1 + cardHoverGrowth*level
-	cx := float64(activeCardBounds.Left+activeCardBounds.Right) / 2
-	cy := float64(activeCardBounds.Top+activeCardBounds.Bottom) / 2
-	return rect{int32(math.Round(cx + (float64(r.Left)-cx)*scale)), int32(math.Round(cy + (float64(r.Top)-cy)*scale)), int32(math.Round(cx + (float64(r.Right)-cx)*scale)), int32(math.Round(cy + (float64(r.Bottom)-cy)*scale))}
-}
 
 func cardHoverValue(key string, hovered bool) float64 {
 	if notificationSuppressBackgroundHover {
@@ -434,8 +393,7 @@ func cardAtRest(key string, bounds rect) bool {
 	if time.Since(glassChanged) < 200*time.Millisecond && glassPrevious != (rect{}) && inside(glassPrevious) {
 		return false
 	}
-	state, moving := cardHoverAnimations[key]
-	return !moving || state.target == 0 && time.Since(state.started) >= 200*time.Millisecond
+	return cardSettled(key)
 }
 
 // drawLibraryCard paints a card with its buttons. At rest it is a single copy
@@ -454,10 +412,14 @@ func drawLibraryCard(hdc uintptr, r rect, card cachedCardActions, top, bottom in
 		drawCardActions(0, r, top, bottom, visible, menu)
 		return
 	}
+	buttons := func(dc uintptr) { drawCardActions(dc, r, top, bottom, visible, menu) }
+	if level := cardZoomLevel(card.game.gameFolder, r); level > 0 && drawZoomedCard(hdc, r, card.game, level, buttons) {
+		return
+	}
 	drawCachedGameCard(hdc, r, card.game)
-	activateCardButtons(card.game.gameFolder, r)
-	drawCardActions(hdc, r, top, bottom, visible, menu)
-	activeCardBounds, activeCardLevel = rect{}, 0
+	paintingCardButtons = true
+	buttons(hdc)
+	paintingCardButtons = false
 }
 
 func restingCardSurface(r rect, game groupedFolder, visible, menu []gameCardAction) *glassSurface {
@@ -489,9 +451,9 @@ func restingCardSurface(r rect, game groupedFolder, visible, menu []gameCardActi
 	pBitBlt.Call(entry.flat.dc, 0, 0, uintptr(w), uintptr(h), entry.surface.dc, 0, 0, srccopy)
 	strokeRound(entry.flat.dc, local, glassMix(cLine, cText, 0.12), 1, 24)
 	quick, provider, choices := quickDownloadHits, providerHits, cardMenuChoices
-	paintingStaticCard = true
+	paintingStaticCard, paintingCardButtons = true, true
 	drawCardActions(entry.flat.dc, local, 0, h, visible, menu)
-	paintingStaticCard = false
+	paintingStaticCard, paintingCardButtons = false, false
 	quickDownloadHits, providerHits, cardMenuChoices = quick, provider, choices
 	entry.sign = sign
 	staticGameCards[key] = entry
@@ -526,7 +488,7 @@ func warmLibraryCards(view []cachedCardActions, w, h int) {
 
 func warmNextCard() {
 	c := &cardWarm
-	if scrollAnimating || detailGame != nil || settingsVisible || telegramView != "" {
+	if scrollAnimating || settingsVisible || telegramView != "" {
 		return
 	}
 	limit := min(len(c.view), staticGameCardLimit)
@@ -551,44 +513,16 @@ func drawCachedGameCard(hdc uintptr, bounds rect, game groupedFolder) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	key := catalogKey(game.gameFolder)
 	entry, ok := preparedGameCard(w, h, game)
 	if !ok {
 		drawGameFolderCard(hdc, bounds, game)
 		return
 	}
+	blendOpaqueCard(hdc, bounds, entry.surface)
+	// The outline goes last, above the cover, so its four edges are continuous.
 	level := 0.0
-	buttonArea := rect{bounds.Left + 12, bounds.Bottom - 48, bounds.Right - 12, bounds.Bottom - 10}
-	hovered := !sortMenuCoversPointer() && inRect(int(glassMouse.X), int(glassMouse.Y), bounds) && !inRect(int(glassMouse.X), int(glassMouse.Y), buttonArea)
-	level = cardHoverValue(key, hovered)
-	if sortMenuCoversPointer() {
-		level = 0
+	if inRect(int(glassMouse.X), int(glassMouse.Y), bounds) && !sortMenuCoversPointer() {
+		level = 1
 	}
-	if level > 0 {
-		_, animations := wheelPreferences(0)
-		if !animations {
-			level = 0
-		}
-	}
-	display := bounds
-	if level > 0 {
-		dx, dy := int32(math.Round(float64(w)*cardHoverGrowth*level/2)), int32(math.Round(float64(h)*cardHoverGrowth*level/2))
-		display.Left -= dx
-		display.Right += dx
-		display.Top -= dy
-		display.Bottom += dy
-	}
-	if level > 0 {
-		// The complete card, including text and icon, has one transform.
-		// HALFTONE smooths the small enlargement without moving its contents.
-		previous, _, _ := pSetStretchBltMode.Call(hdc, 4)
-		blendOpaqueCard(hdc, display, entry.surface)
-		pSetStretchBltMode.Call(hdc, previous)
-	} else {
-		blendOpaqueCard(hdc, display, entry.surface)
-	}
-	// Draw the outline last, above the cover and the cached rounded mask, so
-	// all four edges remain continuous even when artwork reaches the top.
-	border := glassMix(cLine, cText, 0.12+0.25*cachedHoverLevel(level))
-	strokeRound(hdc, display, border, 1, 24)
+	strokeRound(hdc, bounds, glassMix(cLine, cText, 0.12+0.25*level), 1, 24)
 }

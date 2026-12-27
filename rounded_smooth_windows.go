@@ -94,7 +94,9 @@ func blendRoundedSurface(hdc uintptr, r rect, s *glassSurface) {
 }
 
 func drawSmoothRoundedFill(hdc uintptr, r rect, color uintptr, diameter int32) {
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	scale := zoomScale(hdc)
+	w, h := int(r.Right-r.Left)*scale, int(r.Bottom-r.Top)*scale
+	diameter *= int32(scale)
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -123,7 +125,9 @@ func drawSmoothRoundedFill(hdc uintptr, r rect, color uintptr, diameter int32) {
 }
 
 func drawSmoothRoundedStroke(hdc uintptr, r rect, color uintptr, width int, diameter int32) {
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	scale := zoomScale(hdc)
+	w, h := int(r.Right-r.Left)*scale, int(r.Bottom-r.Top)*scale
+	width, diameter = width*scale, diameter*int32(scale)
 	if w <= 0 || h <= 0 || width <= 0 {
 		return
 	}
@@ -167,7 +171,7 @@ func drawSmoothRoundedStroke(hdc uintptr, r rect, color uintptr, width int, diam
 	// bands avoids scanning the whole card on every frame. Bands do not
 	// overlap: each destination pixel is composited exactly once.
 	band := min(h/2, int(diameter)/2+width+1)
-	if w*h < 12000 || band <= 0 || w <= 2*width || h <= 2*band {
+	if scale > 1 || w*h < 12000 || band <= 0 || w <= 2*width || h <= 2*band {
 		blendRoundedSurface(hdc, r, s)
 		return
 	}

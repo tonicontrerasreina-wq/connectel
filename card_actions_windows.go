@@ -144,7 +144,6 @@ func drawCardActions(hdc uintptr, card rect, top, bottom int, visible, menu []ga
 // the full colour under the pointer, so "Jugar" leads the library.
 func drawQuietActionButton(hdc uintptr, r rect, label string) {
 	level := cachedHoverLevel(glassHoverLevel(r))
-	r = scaleCardButton(r)
 	base, foreground := glassMix(cPanel2, cAction, 0.2), rgb(208, 216, 255)
 	if vaultPrefs.Light {
 		foreground = glassMix(cAction, rgb(0, 0, 0), 0.3)
@@ -161,7 +160,6 @@ func drawMoreButton(hdc uintptr, r rect) {
 	if open {
 		level = 1
 	}
-	r = scaleCardButton(r)
 	roundFill(hdc, r, glassMix(cPanel2, cAccent2, 0.18*level), 18)
 	strokeRound(hdc, r, glassMix(cLine, cAccent2, 0.5*level), 1, 18)
 	drawIcon(hdc, r, "more", 18, glassMix(cMuted, cText, level))

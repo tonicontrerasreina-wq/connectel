@@ -54,6 +54,15 @@ func iconCovers(kind string, x, y float64) bool {
 		px, py := d*math.Cos(angle), d*math.Sin(angle)
 		ex, ey := inner*math.Cos(math.Pi/5)-outer, inner*math.Sin(math.Pi/5)
 		return ex*py-ey*(px-outer) >= 0
+	case "sort":
+		return line(-0.78, -0.5, 0.78, -0.5) || line(-0.78, 0, 0.3, 0) || line(-0.78, 0.5, -0.18, 0.5)
+	case "check":
+		return line(-0.62, 0.04, -0.18, 0.48, 0.64, -0.42)
+	case "refresh":
+		// Almost a circle, with the arrow at its end.
+		angle := math.Atan2(y, x)
+		ring := math.Abs(math.Hypot(x, y)-0.62) <= pen && !(angle > -0.95 && angle < -0.1)
+		return ring || line(0.7, -0.74, 0.7, -0.26, 0.22, -0.26)
 	case "folder":
 		return line(-0.8, -0.58, -0.8, 0.62, 0.8, 0.62, 0.8, -0.34, 0.02, -0.34, -0.2, -0.58, -0.8, -0.58)
 	case "plus":
@@ -85,6 +94,8 @@ func iconCovers(kind string, x, y float64) bool {
 // drawIcon paints a line icon centred in r. Surfaces are kept per size and
 // colour, so painting it again is a single blend.
 func drawIcon(hdc uintptr, r rect, kind string, size int, color uintptr) {
+	shown := int32(size)
+	size *= zoomScale(hdc)
 	key := iconKey{kind, size, color}
 	s := iconSurfaces[key]
 	if s == nil {
@@ -117,8 +128,8 @@ func drawIcon(hdc uintptr, r rect, kind string, size int, color uintptr) {
 		}
 		iconSurfaces[key] = s
 	}
-	x, y := (r.Left+r.Right-int32(size))/2, (r.Top+r.Bottom-int32(size))/2
-	glassBlend(hdc, rect{x, y, x + int32(size), y + int32(size)}, s, 255)
+	x, y := (r.Left+r.Right-shown)/2, (r.Top+r.Bottom-shown)/2
+	glassBlend(hdc, rect{x, y, x + shown, y + shown}, s, 255)
 }
 
 // ---- Colours taken from the game ------------------------------------------

@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"math"
 	"sort"
+	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -18,7 +19,8 @@ import (
 const (
 	shelfHeight    = 340
 	shelfGap       = 8
-	shelfBlock     = shelfHeight + 96 // Shelf, ledge and the heading below it.
+	shelfTitle     = 46
+	shelfBlock     = shelfTitle + shelfHeight + 96 // Heading, shelf, ledge and the heading below it.
 	shelfAnimation = 200 * time.Millisecond
 	shelfRadius    = 24
 )
@@ -197,6 +199,11 @@ var shelf struct {
 	length  int
 	ordered []cachedCardActions
 	sorted  time.Time
+
+	seed string          // Changes every time others are asked for.
+	seen map[string]bool // Already shown; they return when there are no more.
+
+	refreshed time.Time
 }
 
 func disposeShelf() {
@@ -255,7 +262,7 @@ func titlesOnTheirWay() map[string]bool {
 }
 
 // shelfGames are the ones to discover: not on this PC, never played first, one
-// of each platform in turn. The choice changes every day.
+// of each platform in turn. The choice changes every day and on request.
 func shelfGames(view []cachedCardActions) []cachedCardActions {
 	if len(view) == 0 {
 		return nil
@@ -263,45 +270,91 @@ func shelfGames(view []cachedCardActions) []cachedCardActions {
 	if shelf.source == &view[0] && shelf.length == len(view) && time.Since(shelf.sorted) < 5*time.Second {
 		return shelf.ordered
 	}
-	ordered := discoverGames(view, titlesOnTheirWay(), time.Now())
+	ordered := discoverGames(view, titlesOnTheirWay(), time.Now().Format("2006-01-02")+shelf.seed, shelf.seen, 24)
 	shelf.source, shelf.length, shelf.ordered, shelf.sorted = &view[0], len(view), ordered, time.Now()
 	return ordered
 }
 
-func discoverGames(view []cachedCardActions, moving map[string]bool, now time.Time) []cachedCardActions {
+// refreshShelf brings other games at random, before repeating any.
+func refreshShelf() {
+	if shelf.seen == nil {
+		shelf.seen = map[string]bool{}
+	}
+	repeated := false
+	for _, key := range libraryNav.shelf {
+		repeated = repeated || shelf.seen[key]
+	}
+	if repeated {
+		clear(shelf.seen) // All of them have been shown.
+	}
+	for _, key := range libraryNav.shelf {
+		shelf.seen[key] = true
+	}
+	shelf.seed = strconv.FormatInt(time.Now().UnixNano(), 36)
+	shelf.source, shelf.selected, shelf.previous = nil, "", ""
+	shelf.refreshed = time.Now()
+	pInvalidateRect.Call(mainHWND, 0, 0)
+}
+
+func discoverGames(view []cachedCardActions, moving map[string]bool, seed string, seen map[string]bool, limit int) []cachedCardActions {
+	return shuffledGames(view, seed, seen, limit, func(card cachedCardActions) bool { return discoverable(card, moving) })
+}
+
+func shuffledGames(view []cachedCardActions, seed string, seen map[string]bool, limit int, wanted func(cachedCardActions) bool) []cachedCardActions {
 	type ranked struct {
-		card   cachedCardActions
-		played bool
-		turn   int // Position among the games of its platform.
-		order  uint32
+		card         cachedCardActions
+		seen, played bool
+		turn         int // Position among the games of its platform.
+		order        uint32
 	}
 	var items []ranked
-	day := now.Format("2006-01-02")
 	for _, card := range view {
-		if discoverable(card, moving) {
+		if wanted(card) {
+			key := catalogKey(card.game.gameFolder)
 			hash := fnv.New32a()
-			hash.Write([]byte(day + catalogKey(card.game.gameFolder)))
-			items = append(items, ranked{card: card, played: groupedGameLastPlayed(card.game) > 0, order: hash.Sum32()})
+			hash.Write([]byte(key + "|" + seed))
+			items = append(items, ranked{card: card, seen: seen[key], played: groupedGameLastPlayed(card.game) > 0, order: mixBits(hash.Sum32())})
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].seen != items[j].seen {
+			return !items[i].seen
+		}
 		if items[i].played != items[j].played {
 			return !items[i].played
 		}
 		return items[i].order < items[j].order
 	})
-	turns := map[string]int{}
-	for i := range items {
-		source := items[i].card.game.Source
-		items[i].turn = turns[source]
-		turns[source]++
+	type group struct {
+		source string
+		seen   bool
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].turn < items[j].turn })
-	ordered := make([]cachedCardActions, 0, 24)
-	for _, item := range items[:min(24, len(items))] {
+	turns := map[group]int{}
+	for i := range items {
+		g := group{items[i].card.game.Source, items[i].seen}
+		items[i].turn = turns[g]
+		turns[g]++
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].seen != items[j].seen {
+			return !items[i].seen
+		}
+		return items[i].turn < items[j].turn
+	})
+	ordered := make([]cachedCardActions, 0, min(limit, len(items)))
+	for _, item := range items[:min(limit, len(items))] {
 		ordered = append(ordered, item.card)
 	}
 	return ordered
+}
+
+// mixBits spreads the last letters of the seed over the whole number.
+func mixBits(v uint32) uint32 {
+	v ^= v >> 16
+	v *= 0x85ebca6b
+	v ^= v >> 13
+	v *= 0xc2b2ae35
+	return v ^ v>>16
 }
 
 // shelfLayout fills the row exactly: the spines share what the open book leaves.
@@ -383,6 +436,7 @@ func shelfCoverSurface(key string, game groupedFolder, w int) (*glassSurface, ui
 }
 
 func textWidth(hdc uintptr, value string, font uintptr) int {
+	hdc = measureDC(hdc)
 	u, _ := syscall.UTF16FromString(value)
 	if len(u) <= 1 {
 		return 0
@@ -649,6 +703,8 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 	games := shelfGames(view)
 	count, open, spine := shelfLayout(available, len(games))
 	games = games[:count]
+	drawShelfHeading(hdc, left, y, clipTop, clipBottom)
+	y += shelfTitle
 	libraryNav.shelf = libraryNav.shelf[:0]
 	selected, previous := -1, -1
 	for i, card := range games {
@@ -713,6 +769,27 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 	text(hdc, heading, rect{int32(left), ledge + 28, int32(left + available), ledge + 62}, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
 }
 
+// drawShelfHeading names the shelf and offers other games.
+func drawShelfHeading(hdc uintptr, left, y, clipTop, clipBottom int) {
+	title := rect{int32(left), int32(y - 2), 0, int32(y + 34)}
+	title.Right = title.Left + int32(textWidth(hdc, translateUI("Descubrir"), fontTitle)) + 4
+	text(hdc, "Descubrir", title, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
+	label := int32(textWidth(hdc, translateUI("Actualizar"), fontBody))
+	button := rect{title.Right + 16, int32(y), title.Right + 16 + label + 52, int32(y + 32)}
+	level := cachedHoverLevel(glassHoverLevel(button))
+	if time.Since(shelf.refreshed) < 200*time.Millisecond {
+		level = 1
+	}
+	roundFill(hdc, button, glassMix(cPanel2, cAccent2, 0.14*level), 16)
+	strokeRound(hdc, button, glassMix(cLine, cAccent2, 0.12+0.5*level), 1, 16)
+	color := glassMix(cMuted, cText, 0.35+0.65*level)
+	drawIcon(hdc, rect{button.Left + 10, button.Top, button.Left + 30, button.Bottom}, "refresh", 16, color)
+	text(hdc, "Actualizar", rect{button.Left + 36, button.Top, button.Right - 8, button.Bottom}, fontBody, color, dtLeft|dtVCenter|dtSingleLine)
+	if visible := visibleCardRect(button, clipTop, clipBottom); visible.Bottom > visible.Top {
+		actionHits = append(actionHits, hitRect{R: visible, Key: "shelf_refresh"})
+	}
+}
+
 func min32(a, b int32) int32 {
 	if a < b {
 		return a
@@ -740,6 +817,10 @@ func drawViewSwitch(hdc uintptr, right int) {
 
 func handleShelfAction(hit hitRect, dbl bool) bool {
 	switch hit.Key {
+	case "shelf_refresh":
+		if !dbl {
+			refreshShelf()
+		}
 	case "shelf_pick":
 		pickShelfGame(hit.Text)
 	case "view_shelf", "view_grid":

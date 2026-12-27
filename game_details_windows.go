@@ -113,13 +113,17 @@ var pShellExecuteDetails = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecu
 
 func openGameDetails(g gameFolder) {
 	scrollAnimating = false
+	inside := detailGame != nil // Opened from another game page.
 	detailGame = &g
 	detailImage = 0
 	detailDescriptionExpanded = false
 	detailNav.index, detailNav.hits = 0, nil
 	detailNav.shown = libraryNav.shown // Opened with the keyboard or the gamepad.
 	ns.Lock()
-	detailReturnScroll = ns.ScrollY
+	if !inside {
+		detailReturnScroll = ns.ScrollY
+	}
+	resetDetailRecommendations(ns.Filter)
 	ns.ScrollY = 0
 	ns.Unlock()
 	requestGameMetadata(g)
@@ -175,17 +179,21 @@ func handleDetailClick(x, y int, dbl bool) {
 				detailDescriptionExpanded = !detailDescriptionExpanded
 				pInvalidateRect.Call(mainHWND, 0, 0)
 			case "recommendation":
-				ns.RLock()
-				var chosen gameFolder
-				for _, candidate := range ns.Folders {
-					if candidate.Source == hit.SourceID && candidate.Name == hit.Text {
-						chosen = candidate
-						break
+				// The buttons of the card are above it.
+				for _, button := range providerHits {
+					if inRect(x, y, button.R) {
+						runProviderHit(button)
+						return
 					}
 				}
-				ns.RUnlock()
-				if chosen.Name != "" {
-					openGameDetails(chosen)
+				for _, button := range quickDownloadHits {
+					if inRect(x, y, button.R) {
+						runQuickHit(button)
+						return
+					}
+				}
+				if i := int(hit.ID); i < len(detailRecs.cards) {
+					openGameDetails(detailRecs.cards[i].game.gameFolder)
 				}
 			case "google":
 				openDetailsURL("https://www.google.com/search?q=" + url.QueryEscape(cleanGameTitle(g.Name)+" videojuego"))
@@ -198,22 +206,6 @@ func handleDetailClick(x, y int, dbl bool) {
 				pInvalidateRect.Call(mainHWND, 0, 0)
 			case "download":
 				quickDownloadGame(g.Name)
-			case "recommendation_download":
-				quickDownloadGame(hit.Text)
-			case "recommendation_play":
-				ns.RLock()
-				var candidate gameFolder
-				for _, entry := range ns.Folders {
-					if entry.Source == hit.SourceID && entry.Name == hit.Text {
-						candidate = entry
-						break
-					}
-				}
-				ns.RUnlock()
-				if candidate.Name != "" && playLocalGame(candidate, hit.R, false) {
-					recordGamePlayed(candidate.Name)
-					closeAfterGameLaunch()
-				}
 			case "install_other":
 				if !chooseInstallPlatform(g.Name, hit.R) {
 					ns.RLock()
@@ -392,6 +384,18 @@ func measureText(hdc uintptr, value string, width int, font uintptr) int {
 	return int(r.Bottom - r.Top)
 }
 
+type detailHeldKey struct {
+	game     string
+	w, h     int
+	expanded bool
+}
+
+// detailHeld is the layout of the game page when it started to move.
+var detailHeld struct {
+	page          detailHeldKey
+	artH, bodyEnd int
+}
+
 func drawGameDetails(hdc uintptr, w, h int) {
 	g := *detailGame
 	// Refresh install state without letting metadata alter ownership or launcher IDs.
@@ -439,7 +443,6 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	recColumns := max(1, (contentW+16)/(homeCardWidth+16))
 	otherInstall := false
 	var otherInstalling []gameFolder
-	var recommendations []gameFolder
 	ns.RLock()
 	if g.Source == "telegram" {
 		otherInstall = len(installPlatformChoices(ns.Folders, g.Name)) > 0
@@ -449,15 +452,8 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			}
 		}
 	}
-	for _, candidate := range ns.Folders {
-		if candidate.Source == "telegram" && vaultSourceEnabled(candidate.Source) && !sameGameTitle(candidate.Name, g.Name) && candidate.FileCount > 0 {
-			recommendations = append(recommendations, candidate)
-			if len(recommendations) == recColumns*2 {
-				break
-			}
-		}
-	}
 	ns.RUnlock()
+	recommendations := detailRecommendations(g, recColumns*2)
 
 	// Left: the captures. Right: a panel with everything about the game, so
 	// nothing important is below the end of the window.
@@ -488,8 +484,8 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	pictureH := galleryW * 9 / 16
 	thumbW, thumbH := thumbSize(galleryW)
 	rows := 0
-	if len(pictures) > 1 {
-		rows = 1
+	if len(pictures) > 1 || !ready {
+		rows = 1 // While they arrive, their space is kept.
 		if len(pictures) > perRow && pictureH+2*(thumbH+gap) <= height {
 			rows = 2
 		}
@@ -530,6 +526,15 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	}
 	titleY := top + max(0, bannerH-min(titleH*60/100, bannerH*24/100)) // Level with the captures.
 	artH := titleY + titleH + 18
+	held := &detailHeld
+	page := detailHeldKey{catalogKey(g), w, h, detailDescriptionExpanded}
+	moved := scroll > 0 && held.page == page
+	if moved {
+		// Artwork that arrives while the page is moving takes the space that
+		// there was, so nothing jumps.
+		artH = held.artH
+		titleY = artH - 18 - titleH
+	}
 
 	// Buttons: the main one takes the whole width and the rest share rows.
 	actions := gameDetailActions(g, trailer, otherInstall, otherInstalling)
@@ -632,6 +637,10 @@ func drawGameDetails(hdc uintptr, w, h int) {
 	}
 
 	bodyEnd := max(panelEnd+20, galleryEnd+20)
+	if moved {
+		bodyEnd = max(bodyEnd, held.bodyEnd)
+	}
+	held.page, held.artH, held.bodyEnd = page, artH, bodyEnd
 	recRows := (len(recommendations) + recColumns - 1) / recColumns
 	contentH := bodyEnd - 20 - top
 	recommendationsY := bodyEnd + 6 // Right under the captures.
@@ -727,12 +736,15 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			drawPlaceholderCover(hdc, picture, title, g.Source, true)
 			pRestoreDC.Call(hdc, saved)
 		} else {
-			drawGlassPanel(hdc, picture, 16, 0)
 			// Captures fill the frame; a cover of another shape is shown whole.
 			whole := false
-			if bmp := getArtwork(target); bmp != nil {
+			bmp := getArtwork(target)
+			if bmp != nil {
 				shape := float64(bmp.width) / float64(bmp.height)
 				whole = target == m.Cover && (shape < 1.5 || shape > 2)
+			}
+			if bmp == nil || whole {
+				drawGlassPanel(hdc, picture, 16, 0)
 			}
 			if !drawDetailCapture(hdc, picture, target, whole, 16) {
 				label := "Buscando imágenes del juego…"
@@ -749,8 +761,8 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			cy := (picture.Top + picture.Bottom) / 2
 			previous := rect{picture.Left + 14, cy - 27, picture.Left + 68, cy + 27}
 			next := rect{picture.Right - 68, cy - 27, picture.Right - 14, cy + 27}
-			drawGalleryArrow(hdc, visibleCardRect(previous, 0, h), "◀")
-			drawGalleryArrow(hdc, visibleCardRect(next, 0, h), "▶")
+			drawGalleryArrow(hdc, previous, "◀")
+			drawGalleryArrow(hdc, next, "▶")
 			hit(previous, "image_previous", "", (detailImage+count-1)%count)
 			hit(next, "image_next", "", (detailImage+1)%count)
 			strip := perRow * rows
@@ -758,8 +770,9 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			for i := first; i < count && i < first+strip; i++ {
 				tx, ty := left+(i-first)%perRow*(thumbW+gap), y+pictureH+gap+(i-first)/perRow*(thumbH+gap)
 				r := rect{int32(tx), int32(ty), int32(tx + thumbW), int32(ty + thumbH)}
-				drawGlassPanel(hdc, r, 10, 0)
-				drawRoundedArtwork(hdc, r, pictures[i], false, 10)
+				if !drawRoundedArtwork(hdc, r, pictures[i], false, 10) {
+					drawGlassPanel(hdc, r, 10, 0)
+				}
 				if i == detailImage {
 					strokeRound(hdc, r, cAccent2, 2, 10)
 				}
@@ -770,7 +783,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			return
 		}
 		y = recommendationsY - scroll
-		text(hdc, "Otros juegos de Telegram", rect{int32(left), int32(y), int32(right), int32(y + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
+		text(hdc, recommendationsTitle(recommendations, detailRecs.filter), rect{int32(left), int32(y), int32(right), int32(y + 36)}, fontTitle, cText, dtSingleLine|dtVCenter)
 		for i, candidate := range recommendations {
 			row := i / recColumns
 			rowCount := min(recColumns, len(recommendations)-row*recColumns)
@@ -784,22 +797,13 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			if card.Bottom < 0 || int(card.Top) > h {
 				continue
 			}
-			group := groupedFolder{gameFolder: candidate, Variants: []gameFolder{candidate}, LocalPlay: localFiles(candidate).play}
-			drawCachedGameCard(hdc, card, group)
-			activateCardButtons(candidate, card)
-			button := rect{card.Left + 14, card.Bottom - 46, card.Right - 14, card.Bottom - 12}
-			action := "recommendation_download"
-			if group.LocalPlay != "" {
-				action = "recommendation_play"
-				drawGameActionButton(hdc, button, "Jugar")
-			} else {
-				drawQuietActionButton(hdc, button, "Descargar")
-			}
-			activeCardBounds, activeCardLevel = rect{}, 0
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(button, 0, h), Key: action, Text: candidate.Name, SourceID: candidate.Source})
-			detailHits = append(detailHits, hitRect{R: visibleCardRect(card, 0, h), Key: "recommendation", Text: candidate.Name, SourceID: candidate.Source})
+			drawLibraryCard(hdc, card, candidate, 0, h)
+			detailHits = append(detailHits, hitRect{R: visibleCardRect(card, 0, h), Key: "recommendation", ID: int64(i)})
 		}
 	})
+	if !scrollAnimating {
+		warmLibraryCards(recommendations, homeCardWidth, gameCardHeight)
+	}
 	roundFill(hdc, back, cPanel, 18)
 	drawButton(hdc, back, "← Biblioteca", false)
 }

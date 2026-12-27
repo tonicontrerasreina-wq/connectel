@@ -74,6 +74,7 @@ const (
 	dtWordBreak   = 0x0010
 	dtSingleLine  = 0x0020
 	dtEndEllipsis = 0x8000
+	dtNoPrefix    = 0x0800 // Shows & as it is.
 
 	transparent = 1
 	srccopy     = 0x00CC0020
@@ -2778,12 +2779,8 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		drawIcon(hdc, rect{245, 74, 267, 114}, "search", 16, cMuted)
 		if currentGame == "" {
 			sortLeft := int32(236 + searchWidth + 14)
-			sortRight := sortLeft + 306
-			if sortRight > int32(w-24) {
-				sortRight = int32(w - 24)
-			}
-			if sortRight-sortLeft >= 120 {
-				rSort := rect{sortLeft, 74, sortRight, 115}
+			if space := int32(w-24) - sortLeft; space >= 120 {
+				rSort := rect{sortLeft, 74, sortLeft + min32(space, librarySortButtonWidth(hdc)), 114}
 				drawLibrarySortButton(hdc, rSort)
 				actionHits = append(actionHits, hitRect{R: rSort, Key: "vault_sort"})
 			}
@@ -3155,6 +3152,7 @@ func wrapCardTitle(hdc uintptr, title string, width int, font uintptr) string {
 	if len(words) < 2 {
 		return title
 	}
+	hdc = measureDC(hdc)
 	old, _, _ := pSelectObject.Call(hdc, font)
 	defer pSelectObject.Call(hdc, old)
 	lines := make([]string, 0, 3)
@@ -3434,7 +3432,6 @@ func drawButton(hdc uintptr, r rect, label string, accent bool) {
 		return
 	}
 	hover := glassHoverLevel(r)
-	r = scaleCardButton(r)
 	style := 1
 	fg := cText
 	if accent {
@@ -3442,7 +3439,7 @@ func drawButton(hdc uintptr, r rect, label string, accent bool) {
 		fg = rgb(19, 21, 28)
 	}
 	drawGlassPanel(hdc, r, 18, style)
-	if activeCardBounds != (rect{}) && hover > 0 {
+	if paintingCardButtons && hover > 0 {
 		strokeRound(hdc, r, glassMix(cLine, cAccent2, cachedHoverLevel(hover)*0.65), 1, 18)
 	}
 	text(hdc, label, r, fontBody, fg, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -3451,8 +3448,7 @@ func drawButton(hdc uintptr, r rect, label string, accent bool) {
 // Primary game actions match the Connectel wordmark in each theme.
 func drawGameActionButton(hdc uintptr, r rect, label string) {
 	level := glassHoverLevel(r)
-	r = scaleCardButton(r)
-	if level > 0 && activeCardBounds == (rect{}) {
+	if level > 0 && !paintingCardButtons {
 		_, animations := wheelPreferences(0)
 		if animations {
 			dx, dy := int32(3*level), int32(2*level)
@@ -3465,7 +3461,7 @@ func drawGameActionButton(hdc uintptr, r rect, label string) {
 	base, foreground := cAction, rgb(255, 255, 255)
 	base = glassMix(base, rgb(20, 28, 190), cachedHoverLevel(level)*0.28)
 	roundFill(hdc, r, base, 18)
-	if activeCardBounds != (rect{}) && level > 0 {
+	if paintingCardButtons && level > 0 {
 		strokeRound(hdc, r, glassMix(base, cText, cachedHoverLevel(level)*0.75), 1, 18)
 	}
 	text(hdc, label, r, fontBody, foreground, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
@@ -3491,10 +3487,14 @@ func text(hdc uintptr, s string, r rect, font, color, flags uintptr) {
 	if len(u) <= 1 {
 		return
 	}
+	if flags&dtSingleLine != 0 && zoomScale(hdc) > 1 {
+		enlargedText(hdc, u[:len(u)-1], r, font, color, flags)
+		return
+	}
 	old, _, _ := pSelectObject.Call(hdc, font)
 	pSetTextColor.Call(hdc, color)
 	pSetBkMode.Call(hdc, transparent)
-	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&r)), flags)
+	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&r)), flags|dtNoPrefix)
 	pSelectObject.Call(hdc, old)
 }
 

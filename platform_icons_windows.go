@@ -26,7 +26,8 @@ func drawProviderIcon(hdc uintptr, r rect, source string) {
 		r.Left, r.Top = r.Left+inset, r.Top+inset
 		r.Right, r.Bottom = r.Right-inset, r.Bottom-inset
 	}
-	key := fmt.Sprintf("%s-%d-%d-%t", source, r.Right-r.Left, r.Bottom-r.Top, vaultPrefs.Light)
+	scale := zoomScale(hdc)
+	key := fmt.Sprintf("%s-%d-%d-%t", source, int(r.Right-r.Left)*scale, int(r.Bottom-r.Top)*scale, vaultPrefs.Light)
 	surface := platformIconSurfaces[key]
 	if surface == nil {
 		data, err := platformIconFiles.ReadFile("platform_icons/" + source + ".png")
@@ -39,7 +40,7 @@ func drawProviderIcon(hdc uintptr, r rect, source string) {
 				}
 				w, h := bounds.Dx(), bounds.Dy()
 				isBrand := source == "connectel" || source == "connectel-wordmark"
-				width, height := int(r.Right-r.Left), int(r.Bottom-r.Top)
+				width, height := int(r.Right-r.Left)*scale, int(r.Bottom-r.Top)*scale
 				if width*bounds.Dy() > height*bounds.Dx() {
 					width = height * bounds.Dx() / bounds.Dy()
 				} else {
