@@ -27,10 +27,14 @@ import (
 // shown and while the user has not turned it off in Settings.
 
 var (
-	adminServerURL       = "https://connectel-admin.connectel-app.workers.dev" // Empty: nothing is sent or received.
-	adminPublicKeyBase64 = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y="
-	adminHTTP            = &http.Client{Timeout: 25 * time.Second}
-	adminWake            = make(chan struct{}, 1)
+	adminServerURL = "https://connectel-admin.connectel-app.workers.dev" // Empty: nothing is sent or received.
+	// One public key per PC of the administrator. ADMIN_KEY in
+	// servidor/wrangler.toml must have the same ones.
+	adminPublicKeys = []string{
+		"FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y=", // PC
+	}
+	adminHTTP = &http.Client{Timeout: 25 * time.Second}
+	adminWake = make(chan struct{}, 1)
 )
 
 const (
@@ -137,11 +141,18 @@ func editedShelfArt(g gameFolder, art shelfArt) shelfArt {
 	return art
 }
 
+// signedByAdmin accepts the key of any of the administrator's PCs.
+func signedByAdmin(message, sig []byte) bool {
+	return slices.ContainsFunc(adminPublicKeys, func(key string) bool {
+		pub, err := base64.StdEncoding.DecodeString(key)
+		return err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, message, sig)
+	})
+}
+
 func openPolicy(doc signedPolicy, scope string) (adminPolicy, error) {
 	var p adminPolicy
-	pub, err := base64.StdEncoding.DecodeString(adminPublicKeyBase64)
-	sig, sigErr := base64.StdEncoding.DecodeString(doc.Sig)
-	if err != nil || sigErr != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, []byte("connectel-policy\n"+doc.Payload), sig) {
+	sig, err := base64.StdEncoding.DecodeString(doc.Sig)
+	if err != nil || !signedByAdmin([]byte("connectel-policy\n"+doc.Payload), sig) {
 		return p, errors.New("firma no válida")
 	}
 	if err := json.Unmarshal([]byte(doc.Payload), &p); err != nil {

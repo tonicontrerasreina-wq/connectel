@@ -4,7 +4,7 @@ Aplicación de biblioteca y lanzamiento de juegos para Windows 11 x64. La interf
 
 ## Panel de administrador y privacidad
 
-Si la persona no lo rechaza en el aviso de la biblioteca, Connectel envía al servidor del administrador (carpeta `servidor`) un identificador aleatorio, el nombre visible de Telegram, la versión y los juegos de cada plataforma, y con ello se sabe cuándo está conectada. No se envía nada antes de cerrar el aviso. Se desactiva en Ajustes > Privacidad, y entonces los datos se borran del servidor; también se borran tras 90 días sin conexión. Los cambios del administrador van firmados con Ed25519; la llave privada solo está en su PC.
+Si la persona no lo rechaza en el aviso de la biblioteca, Connectel envía al servidor del administrador (carpeta `servidor`) un identificador aleatorio, el nombre visible de Telegram, la versión y los juegos de cada plataforma, y con ello se sabe cuándo está conectada. No se envía nada antes de cerrar el aviso. Se desactiva en Ajustes > Privacidad, y entonces los datos se borran del servidor; también se borran tras 90 días sin conexión. Los cambios del administrador van firmados con Ed25519; cada PC suyo tiene su propia llave privada, que no sale de él (`scripts/crear_llave_admin.ps1`).
 
 ## Instalar
 

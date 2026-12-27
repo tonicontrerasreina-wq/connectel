@@ -42,12 +42,14 @@ async function readBody(request, limit) {
 
 async function signed(env, purpose, payload, sig) {
   if (typeof payload !== "string" || typeof sig !== "string") return false;
-  try {
-    const key = await crypto.subtle.importKey("raw", bytes(env.ADMIN_KEY), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(sig), new TextEncoder().encode(purpose + "\n" + payload));
-  } catch {
-    return false;
+  // ADMIN_KEY has one public key per PC of the administrator, separated by spaces.
+  for (const admin of env.ADMIN_KEY.split(" ")) {
+    try {
+      const key = await crypto.subtle.importKey("raw", bytes(admin), { name: "Ed25519" }, false, ["verify"]);
+      if (await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(sig), new TextEncoder().encode(purpose + "\n" + payload))) return true;
+    } catch { /* Not a valid key or signature: try the next one. */ }
   }
+  return false;
 }
 
 function cleanGames(list) {

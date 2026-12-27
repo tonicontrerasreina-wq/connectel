@@ -15,14 +15,15 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
 // The administrator is whoever has the private key, not whoever knows the
-// keyboard shortcut: this source code is public. The key is only on the
-// administrator's PC, encrypted by Windows for that account and with the
+// keyboard shortcut: this source code is public. Each PC of the administrator
+// has its own key, encrypted by Windows for that account and with the
 // password. Without the file the shortcut does nothing.
 
 const adminKeyRounds = 600000
@@ -111,7 +112,7 @@ func openAdminKey(path, password string) (ed25519.PrivateKey, error) {
 		return nil, errAdminPassword
 	}
 	key := ed25519.NewKeyFromSeed(seed)
-	if base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) != adminPublicKeyBase64 {
+	if !slices.Contains(adminPublicKeys, base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))) {
 		return nil, errors.New("Esta llave no es la del administrador de Connectel.")
 	}
 	return key, nil

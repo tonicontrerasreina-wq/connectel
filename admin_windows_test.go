@@ -26,11 +26,11 @@ func isolateAdmin(t *testing.T) ed25519.PrivateKey {
 		t.Fatal(err)
 	}
 	t.Setenv("APPDATA", t.TempDir())
-	oldKey, oldURL, oldState, oldSharing := adminPublicKeyBase64, adminServerURL, adminActive.Load(), adminSharing.Load()
-	adminPublicKeyBase64 = base64.StdEncoding.EncodeToString(public)
+	oldKeys, oldURL, oldState, oldSharing := adminPublicKeys, adminServerURL, adminActive.Load(), adminSharing.Load()
+	adminPublicKeys = []string{base64.StdEncoding.EncodeToString(public)}
 	adminActive.Store(nil)
 	t.Cleanup(func() {
-		adminPublicKeyBase64, adminServerURL = oldKey, oldURL
+		adminPublicKeys, adminServerURL = oldKeys, oldURL
 		adminActive.Store(oldState)
 		adminSharing.Store(oldSharing)
 		adminRevision.Add(1)
@@ -71,6 +71,32 @@ func TestAdminChangesNeedTheKey(t *testing.T) {
 	}
 }
 
+func TestAdminHasSeveralKeys(t *testing.T) {
+	first := isolateAdmin(t)
+	public, second, _ := ed25519.GenerateKey(nil)
+	adminPublicKeys = append(adminPublicKeys, base64.StdEncoding.EncodeToString(public))
+	_, stranger, _ := ed25519.GenerateKey(nil)
+	for i, key := range []ed25519.PrivateKey{first, second} {
+		if !applyPolicies(signPolicy(key, adminPolicy{Scope: "all", Version: int64(i + 1)}), nil, "") {
+			t.Fatalf("key %d was refused", i+1)
+		}
+	}
+	if applyPolicies(signPolicy(stranger, adminPolicy{Scope: "all", Version: 3}), nil, "") {
+		t.Fatal("accepted a key that is not in the list")
+	}
+}
+
+// The server must accept the same keys as the application.
+func TestServerHasTheSameAdminKeys(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("servidor", "wrangler.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "ADMIN_KEY = \""+strings.Join(adminPublicKeys, " ")+"\"") {
+		t.Fatal("ADMIN_KEY in wrangler.toml does not match adminPublicKeys")
+	}
+}
+
 func TestAdminChangesReachTheLibrary(t *testing.T) {
 	key := isolateAdmin(t)
 	oldEnabled := vaultPrefs.Enabled
@@ -101,7 +127,10 @@ func TestAdminKeyNeedsThePassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminPublicKeyBase64 = public
+	if _, err := openAdminKey(adminKeyPath(), "correcta"); err == nil {
+		t.Fatal("opened a key that is not in the list")
+	}
+	adminPublicKeys = append(adminPublicKeys, public)
 	if _, err := openAdminKey(adminKeyPath(), "otra"); !errors.Is(err, errAdminPassword) {
 		t.Fatalf("wrong password: %v", err)
 	}
@@ -151,7 +180,7 @@ func startAdminServer(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	cmd := exec.Command(node, filepath.Join("servidor", "local.mjs"), "0", adminPublicKeyBase64)
+	cmd := exec.Command(node, filepath.Join("servidor", "local.mjs"), "0", strings.Join(adminPublicKeys, " "))
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
@@ -334,5 +363,27 @@ func TestPanelKeepsItsLightOverItsButtons(t *testing.T) {
 	time.Sleep(glassFade + 20*time.Millisecond)
 	if level, _ := paint(-1000, -1000); level != 0 {
 		t.Fatalf("still lit: %.2f", level)
+	}
+}
+
+// The script that creates the key of another PC writes what openAdminKey reads.
+func TestAdminKeyScript(t *testing.T) {
+	isolateAdmin(t)
+	run := func() (string, error) {
+		out, err := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+			"function Read-Host { ConvertTo-SecureString 'clave de prueba' -AsPlainText -Force }; & .\\scripts\\crear_llave_admin.ps1").CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	out, err := run()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	lines := strings.Fields(out)
+	adminPublicKeys = lines[len(lines)-1:]
+	if _, err := openAdminKey(adminKeyPath(), "clave de prueba"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := run(); err == nil {
+		t.Fatalf("the key was replaced: %s", out)
 	}
 }
