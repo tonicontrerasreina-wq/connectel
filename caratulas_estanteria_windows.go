@@ -93,7 +93,7 @@ func gameShelfArt(game groupedFolder) shelfArt {
 	if own.Portrait != "" {
 		known.Portrait = own.Portrait
 	}
-	return known
+	return editedShelfArt(game.gameFolder, known)
 }
 
 func findShelfArt(key, name, appID string) {

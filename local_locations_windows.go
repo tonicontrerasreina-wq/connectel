@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	syscall16 "unicode/utf16"
 	"unsafe"
 )
 
@@ -112,8 +113,13 @@ func selectGameExecutable(g gameFolder) {
 }
 
 func pickExecutable(title, folder string) string {
+	return pickFile(title, folder, "Juegos (*.exe)\x00*.exe\x00")
+}
+
+// pickFile wants the filter as pairs of name and pattern, each ended in NUL.
+func pickFile(title, folder, types string) string {
 	file := make([]uint16, 32768)
-	filter := [...]uint16{'J', 'u', 'e', 'g', 'o', 's', ' ', '(', '*', '.', 'e', 'x', 'e', ')', 0, '*', '.', 'e', 'x', 'e', 0, 0}
+	filter := append(utf16Units(types), 0)
 	// OPENFILENAMEW from commdlg.h.
 	dialog := struct {
 		Size                           uint32
@@ -140,7 +146,7 @@ func pickExecutable(title, folder string) string {
 	ok, _, _ := dll.NewProc("GetOpenFileNameW").Call(uintptr(unsafe.Pointer(&dialog)))
 	if ok == 0 {
 		if code, _, _ := dll.NewProc("CommDlgExtendedError").Call(); code != 0 {
-			setActionResult(fmt.Errorf("No se pudo abrir el selector de ejecutables (código %d).", code), "")
+			setActionResult(fmt.Errorf("No se pudo abrir el selector de archivos (código %d).", code), "")
 		}
 		return ""
 	}
@@ -183,3 +189,5 @@ func storeGameExecutable(g gameFolder, path, message string) {
 		setActionResult(nil, message)
 	}
 }
+
+func utf16Units(s string) []uint16 { return syscall16.Encode([]rune(s)) }

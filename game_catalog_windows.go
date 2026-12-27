@@ -99,6 +99,13 @@ func readCleanTitle(name string) string {
 // Keep the Telegram identifier intact for downloads and local-folder lookup;
 // clean only the title presented to the user when a release tag is present.
 func gameDisplayName(g gameFolder) string {
+	if name := adminGameEdit(gameGroupingKey(g)).Name; name != "" {
+		return name
+	}
+	return originalDisplayName(g)
+}
+
+func originalDisplayName(g gameFolder) string {
 	if g.Source == "telegram" {
 		if name := cleanGameTitle(g.Name); name != "" {
 			return name
@@ -121,7 +128,7 @@ func readableTitle(g gameFolder) string {
 	if title := internalTitles[name]; title != "" {
 		return title
 	}
-	if m, ok := cachedGameMetadata(g); ok && m.Title != name && normalizedGameTitle(m.Title) == normalizedGameTitle(name) {
+	if m, ok := originalGameMetadata(g); ok && m.Title != name && normalizedGameTitle(m.Title) == normalizedGameTitle(name) {
 		return m.Title
 	}
 	first, size := utf8.DecodeRuneInString(name)
@@ -992,6 +999,12 @@ func fetchGameMetadata(ctx context.Context, g gameFolder) gameMetadata {
 	return preferTelegramMetadata(telegramPreferred, gameMetadata{Title: g.Name, Fetched: time.Now()})
 }
 func cachedGameMetadata(g gameFolder) (gameMetadata, bool) {
+	m, ok := originalGameMetadata(g)
+	m = withAdminEdit(g, m)
+	return m, ok || adminGameEdit(gameGroupingKey(g)).Description != ""
+}
+
+func originalGameMetadata(g gameFolder) (gameMetadata, bool) {
 	if official, ok := officialMinecraftMetadata(g); ok {
 		return official, true
 	}

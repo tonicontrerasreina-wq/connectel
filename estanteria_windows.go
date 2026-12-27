@@ -222,7 +222,7 @@ func disposeShelf() {
 }
 
 func showsShelf(filter, query string, games int) bool {
-	return !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
+	return !adminPolicyNow().Screens.HideShelf && !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
 }
 
 // discoverable tells whether a game can be obtained but is not on this PC yet.
@@ -772,8 +772,8 @@ func drawShelf(hdc uintptr, view []cachedCardActions, left, y, available, clipTo
 // drawShelfHeading names the shelf and offers other games.
 func drawShelfHeading(hdc uintptr, left, y, clipTop, clipBottom int) {
 	title := rect{int32(left), int32(y - 2), 0, int32(y + 34)}
-	title.Right = title.Left + int32(textWidth(hdc, translateUI("Descubrir"), fontTitle)) + 4
-	text(hdc, "Descubrir", title, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
+	title.Right = title.Left + int32(textWidth(hdc, translateUI(discoverTitle()), fontTitle)) + 4
+	text(hdc, discoverTitle(), title, fontTitle, cText, dtLeft|dtVCenter|dtSingleLine)
 	label := int32(textWidth(hdc, translateUI("Actualizar"), fontBody))
 	button := rect{title.Right + 16, int32(y), title.Right + 16 + label + 52, int32(y + 32)}
 	level := cachedHoverLevel(glassHoverLevel(button))
@@ -929,3 +929,5 @@ func downloadDetail(job downloadJob) string {
 	}
 	return detail
 }
+
+func discoverTitle() string { return nonEmpty(adminPolicyNow().Screens.ShelfTitle, "Descubrir") }

@@ -41,6 +41,9 @@ type vaultPreferences struct {
 	OwnGames                []ownGame                    `json:"own_games,omitempty"`
 	CollectionsOpen         bool                         `json:"collections_open,omitempty"`
 	PinnedEntries           []string                     `json:"pinned_entries,omitempty"`
+	PrivacyNoticeSeen       bool                         `json:"privacy_notice_seen,omitempty"`
+	HideFromAdmin           bool                         `json:"hide_from_admin,omitempty"`
+	ClosedMessage           string                       `json:"closed_message,omitempty"`
 }
 
 var vaultSources = []string{"telegram", "steam", "epic", "ubisoft", "ea", "microsoft", "minecraft"}
@@ -498,8 +501,18 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 		}
 		drawSettingsButton(hdc, rect{row.Right - 100, y + 5, row.Right - 4, y + 41}, label, "vault_toggle_"+source, on)
 	}
-	drawSettingsButton(hdc, rect{left + 10, 508, split - 10, 548}, "Actividad reciente", "vault_playtime", settingsSource == "playtime")
+	activity := rect{left + 10, 508, split - 10, 548}
+	if adminServerURL != "" {
+		activity.Right = (left+split)/2 - 4
+		drawSettingsButton(hdc, rect{activity.Right + 8, 508, split - 10, 548}, "Privacidad", "vault_privacy", settingsSource == "privacy")
+	}
+	drawSettingsButton(hdc, activity, "Actividad reciente", "vault_playtime", settingsSource == "playtime")
 	x := split + 36
+	if settingsSource == "privacy" {
+		drawPrivacySettings(hdc, x, right)
+		drawVaultHomeButton(hdc, right, h)
+		return
+	}
 	if settingsSource == "playtime" {
 		text(hdc, "Jugados recientemente", rect{x, 117, right - 20, 151}, fontCard, cText, dtSingleLine|dtVCenter)
 		text(hdc, "Connectel recuerda cuándo abriste un juego y detecta juegos conocidos que se ejecutan en este PC, incluso fuera de la aplicación.", rect{x, 161, right - 22, 245}, fontBody, cMuted, dtWordBreak)

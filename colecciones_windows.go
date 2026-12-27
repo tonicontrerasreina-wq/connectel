@@ -344,6 +344,7 @@ var (
 	promptHWND uintptr
 	namePrompt struct {
 		title        string
+		button       string
 		accept       func(string) error // Not nil while it is open.
 		panel        rect
 		save, cancel rect
@@ -352,7 +353,13 @@ var (
 )
 
 func askName(title, value string, accept func(string) error) {
-	namePrompt.title, namePrompt.accept = title, accept
+	askText(title, value, "Guardar", false, 32, accept)
+}
+
+func askText(title, value, button string, secret bool, limit int, accept func(string) error) {
+	namePrompt.title, namePrompt.button, namePrompt.accept = title, button, accept
+	pSendMessageW.Call(promptHWND, 0xC5, uintptr(limit), 0)            // EM_LIMITTEXT
+	pSendMessageW.Call(promptHWND, 0xCC, uintptr(b2i(secret))*'●', 0) // EM_SETPASSWORDCHAR
 	setWindowText(promptHWND, value)
 	layoutControls(mainHWND)
 	pSetFocus.Call(promptHWND)
@@ -404,7 +411,7 @@ func drawNamePrompt(hdc uintptr, w, h int) {
 	strokeRound(hdc, r, glassMix(cLine, cAccent2, 0.4), 1, 24)
 	text(hdc, namePrompt.title, rect{r.Left + 24, r.Top + 14, r.Right - 24, r.Top + 50}, fontCard, cText, dtLeft|dtVCenter|dtSingleLine)
 	drawButton(hdc, namePrompt.cancel, "Cancelar", false)
-	drawButton(hdc, namePrompt.save, "Guardar", true)
+	drawButton(hdc, namePrompt.save, nonEmpty(namePrompt.button, "Guardar"), true)
 }
 
 // While open, the prompt owns the clicks.

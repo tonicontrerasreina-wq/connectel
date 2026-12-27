@@ -68,7 +68,7 @@ func pinnedEntry(key string) bool { return slices.Contains(vaultPrefs.PinnedEntr
 func sidebarRows(current string) []sidebarRow {
 	var rows, inside []sidebarRow
 	for _, c := range []struct{ key, label string }{{"all", "Todos"}, {filterFavorites, "Favoritos"}, {"telegram", "Telegram"}, {"steam", "Steam"}, {"epic", "Epic Games"}, {"ubisoft", "Ubisoft"}, {"ea", "EA app"}, {"microsoft", "Microsoft Store"}, {"minecraft", "Minecraft Launcher"}} {
-		if vaultSourceEnabled(c.key) && (c.key != filterFavorites || showsFavorites(current)) {
+		if vaultSourceEnabled(c.key) && !hiddenTab(c.key) && (c.key != filterFavorites || showsFavorites(current)) {
 			rows = append(rows, sidebarRow{key: c.key, label: c.label})
 		}
 	}

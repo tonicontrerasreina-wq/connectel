@@ -1,0 +1,15 @@
+name = "connectel-admin"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[vars]
+ADMIN_KEY = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y="
+
+[[d1_databases]]
+binding = "DB"
+database_name = "connectel-admin"
+database_id = ""

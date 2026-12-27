@@ -425,6 +425,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			}
 		}
 		ns.RUnlock()
+		m = withAdminEdit(g, m)
 	}
 	trailer := findGameTrailer(g, m)
 	if ready && m.Description != "" {
@@ -809,13 +810,20 @@ func drawGameDetails(hdc uintptr, w, h int) {
 }
 
 func gameCover(g gameFolder) string {
+	if cover := adminGameEdit(gameGroupingKey(g)).Cover; cover != "" {
+		return cover
+	}
+	return originalGameCover(g)
+}
+
+func originalGameCover(g gameFolder) string {
 	if restored := restoredCoverURL(g.Name); restored != "" {
 		return restored
 	}
 	if normalizedGameTitle(g.Name) == "fortnite" {
 		return fortniteHorizontalCover
 	}
-	m, ok := cachedGameMetadata(g)
+	m, ok := originalGameMetadata(g)
 	if ok && m.Cover != "" {
 		// Never substitute a gameplay screenshot for the store/key-art cover.
 		// A failed cover stays blank until its own cached or refreshed image loads.

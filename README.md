@@ -2,6 +2,10 @@
 
 Aplicación de biblioteca y lanzamiento de juegos para Windows 11 x64. La interfaz es Win32 escrita en Go; el motor de Telegram y los proveedores de biblioteca se ejecutan en Python integrado. Los datos del usuario permanecen en `%LOCALAPPDATA%\TelegramFileDownloader`.
 
+## Panel de administrador y privacidad
+
+Si la persona no lo rechaza en el aviso de la biblioteca, Connectel envía al servidor del administrador (carpeta `servidor`) un identificador aleatorio, el nombre visible de Telegram, la versión y los juegos de cada plataforma, y con ello se sabe cuándo está conectada. No se envía nada antes de cerrar el aviso. Se desactiva en Ajustes > Privacidad, y entonces los datos se borran del servidor; también se borran tras 90 días sin conexión. Los cambios del administrador van firmados con Ed25519; la llave privada solo está en su PC.
+
 ## Instalar
 
 Descarga `ConnectelSetup.exe` de la última [versión publicada](https://github.com/tonicontrerasreina-wq/connectel/releases/latest). El instalador por usuario usa siempre `%LOCALAPPDATA%\Connectel\Connectel.exe`, con el mismo identificador y accesos directos. Las siguientes versiones se descargan y aplican en esa ruta. Las instalaciones antiguas que se ejecutan desde el Escritorio deben migrarse con el instalador una vez; sus datos permanecen en la carpeta de usuario.
