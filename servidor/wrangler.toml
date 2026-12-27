@@ -12,4 +12,4 @@ ADMIN_KEY = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y="
 [[d1_databases]]
 binding = "DB"
 database_name = "connectel-admin"
-database_id = ""
+database_id = "7c558838-4075-44e4-bee8-f23b246ea4b2"

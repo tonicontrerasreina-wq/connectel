@@ -27,7 +27,7 @@ import (
 // shown and while the user has not turned it off in Settings.
 
 var (
-	adminServerURL       = "" // Empty: nothing is sent or received.
+	adminServerURL       = "https://connectel-admin.connectel-app.workers.dev" // Empty: nothing is sent or received.
 	adminPublicKeyBase64 = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y="
 	adminHTTP            = &http.Client{Timeout: 25 * time.Second}
 	adminWake            = make(chan struct{}, 1)
