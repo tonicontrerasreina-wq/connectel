@@ -8,7 +8,7 @@ enabled = false
 
 [vars]
 # One public key per PC of the administrator, separated by spaces.
-ADMIN_KEY = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y="
+ADMIN_KEY = "FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y= /2Ed/o06+Mw0OccVVS7X50PZPuOYDwigw7Rn1pmrSRk="
 
 [[d1_databases]]
 binding = "DB"

@@ -32,6 +32,7 @@ var (
 	// servidor/wrangler.toml must have the same ones.
 	adminPublicKeys = []string{
 		"FGiAmdXCZRFEPj5sCcUFQWSD7jIYLGKIWz5RpyLH3/Y=", // PC
+		"/2Ed/o06+Mw0OccVVS7X50PZPuOYDwigw7Rn1pmrSRk=", // Portátil
 	}
 	adminHTTP = &http.Client{Timeout: 25 * time.Second}
 	adminWake = make(chan struct{}, 1)
