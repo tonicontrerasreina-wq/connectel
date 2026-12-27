@@ -230,6 +230,27 @@ func TestAdminServer(t *testing.T) {
 	if err := adminOrder(key, "catalog", nil, &catalog); err != nil || len(catalog.Games) != 2 || catalog.Games[0].Users != 1 {
 		t.Fatal(catalog, err)
 	}
+	// The general list joins what each person has on each platform.
+	other := map[string]any{"id": strings.Repeat("a", 32), "secret": strings.Repeat("b", 64), "name": "Luis", "hash": "x", "games": [][2]string{{"PEAK", "steam"}, {"Balatro", "steam"}, {"PEAK", "epic"}}}
+	if err := adminRequest("POST", "/v1/hello", other, nil); err != nil {
+		t.Fatal(err)
+	}
+	var all struct {
+		Games []struct{ Name, Source string }
+	}
+	if err := adminOrder(key, "catalog", nil, &all); err != nil {
+		t.Fatal(err)
+	}
+	joined := newAdminCatalog()
+	for _, g := range all.Games {
+		joined.add(g.Name, g.Source, 1)
+	}
+	if list := joined.sorted(); len(list) != 3 || len(adminMatches(list, "steam")) != 2 || len(adminMatches(list, "epic")) != 2 {
+		t.Fatalf("not joined: %+v", list)
+	}
+	if err := adminOrder(key, "forget", map[string]any{"id": other["id"]}, nil); err != nil {
+		t.Fatal(err)
+	}
 	picture := filepath.Join(t.TempDir(), "a.png")
 	f, _ := os.Create(picture)
 	png.Encode(f, image.NewRGBA(image.Rect(0, 0, 2400, 1200)))

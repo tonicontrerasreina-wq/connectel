@@ -67,7 +67,8 @@ type adminPanelState struct {
 	docs     map[string]adminPolicy
 	users    []adminUser
 	now      int64
-	catalog  []adminGame
+	catalog  []adminGame // Those of everybody together.
+	platform string      // The one shown of the catalog; empty for all.
 	selected string
 	games    []adminGame // Those of the selected user.
 	source   string
@@ -429,7 +430,7 @@ func adminScopeEnd() string {
 func setAdminScope(scope, tab string) {
 	adminPanel.scope, adminPanel.tab, adminPanel.form = scope, tab, nil
 	adminPanel.left.scroll, adminPanel.right.scroll = 0, 0
-	adminPanel.query = ""
+	adminPanel.query, adminPanel.platform = "", ""
 	setWindowText(adminSearchHWND, "")
 	showAdminScreens()
 }
@@ -760,13 +761,46 @@ func drawAdminGameRow(hdc uintptr, r rect, g adminGame, platforms []string, rena
 	text(hdc, name, box, fontBody, color, dtSingleLine|dtVCenter|dtEndEllipsis)
 }
 
+// drawAdminPlatforms chooses which platform of the general list is shown.
+func drawAdminPlatforms(hdc uintptr, panel rect, shown int) {
+	x, y := panel.Left+16, panel.Top+56
+	size := min32(46, (panel.Right-panel.Left-32-62)/int32(len(vaultSources))-6)
+	chip := func(source string, width int32) rect {
+		r := rect{x, y, x + width, y + 32}
+		color := cPanel2
+		if adminPanel.platform == source {
+			color = glassMix(cPanel2, cAccent, 0.4)
+		} else if inRect(int(glassMouse.X), int(glassMouse.Y), r) {
+			color = glassMix(cPanel2, cAccent, 0.15)
+		}
+		roundFill(hdc, r, color, 16)
+		actionHits = append(actionHits, hitRect{R: r, Key: "admin_platform", Text: source})
+		x = r.Right + 6
+		return r
+	}
+	text(hdc, "Todas", chip("", 62), fontSmall, cText, dtCenter|dtVCenter|dtSingleLine)
+	for _, source := range vaultSources {
+		if slices.ContainsFunc(adminPanel.catalog, func(g adminGame) bool { return slices.Contains(g.sources, source) }) {
+			r := chip(source, size)
+			middle := (r.Left + r.Right) / 2
+			drawProviderIcon(hdc, rect{middle - 9, r.Top + 7, middle + 9, r.Top + 25}, source)
+		}
+	}
+	title := "Todas las plataformas"
+	if adminPanel.platform != "" {
+		title = shortProvider(adminPanel.platform)
+	}
+	text(hdc, title+"  ·  "+countLabel(shown, "juego", "juegos")+" entre todos", rect{panel.Left + 22, y + 36, panel.Right - 16, y + 62}, fontSmall, cMuted, dtSingleLine|dtVCenter|dtEndEllipsis)
+}
+
 func drawAdminGames(hdc uintptr, w, h int) {
 	left, right := adminSplit(w)
 	left.Bottom, right.Bottom = int32(h-20), int32(h-20)
 	drawGlassPanel(hdc, left, 22, 0)
 	drawGlassPanel(hdc, right, 22, 0)
-	games, edits := adminMatches(adminPanel.catalog, ""), adminPanel.docs[adminPanel.scope].Games
-	drawAdminRows(hdc, &adminPanel.left, rect{left.Left + 10, left.Top + 58, left.Right - 6, left.Bottom - 12}, 50, len(games), func(i int, r rect) {
+	games, edits := adminMatches(adminPanel.catalog, adminPanel.platform), adminPanel.docs[adminPanel.scope].Games
+	drawAdminPlatforms(hdc, left, len(games))
+	drawAdminRows(hdc, &adminPanel.left, rect{left.Left + 10, left.Top + 122, left.Right - 6, left.Bottom - 12}, 50, len(games), func(i int, r rect) {
 		g := games[i]
 		if adminPanel.form != nil && adminPanel.form.game.key == g.key {
 			roundFill(hdc, r, cPanel2, 14)
@@ -779,7 +813,11 @@ func drawAdminGames(hdc uintptr, w, h int) {
 		} else if !edit.empty() && edit.Name == "" {
 			note = "Cambiado"
 		}
-		drawAdminGameRow(hdc, r, g, g.platforms(), edit.Name, note, color, 12)
+		platforms := g.platforms()
+		if adminPanel.platform != "" {
+			platforms = []string{adminPanel.platform}
+		}
+		drawAdminGameRow(hdc, r, g, platforms, edit.Name, note, color, 12)
 		actionHits = append(actionHits, hitRect{R: r, Key: "admin_edit", Text: g.key})
 	})
 	f := adminPanel.form
@@ -1083,6 +1121,11 @@ func runAdminAction(hit hitRect) {
 		}
 	case "admin_tab":
 		setAdminScope(a.scope, hit.Text)
+		if hit.Text == "games" && a.busy == "" {
+			loadAdminData() // Somebody may have brought new games since then.
+		}
+	case "admin_platform":
+		a.platform, a.left.scroll = hit.Text, 0
 	case "admin_everybody":
 		setAdminScope(adminScopeAll, a.tab)
 	case "admin_user":
