@@ -5,7 +5,7 @@ package main
 import _ "embed"
 
 // Egging On and Photomaly use their recovered November 28/29 Steam covers.
-// UEBS 2 uses its Steam header: the store search does not know that name.
+// UEBS 2 uses its Steam header, whatever the other catalogs return.
 // HITMAN 3 uses its original titled key art, not World of Assassination art.
 // Bundle the actual bytes so a provider refresh, missing disk cache or broken
 // CDN URL cannot replace the explicitly selected library covers.
