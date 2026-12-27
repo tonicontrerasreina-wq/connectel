@@ -2,7 +2,10 @@
 
 package main
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+)
 
 func TestShelfOnlyShowsGamesToDiscover(t *testing.T) {
 	yes, no := true, false
@@ -112,4 +115,39 @@ func TestRecommendationsStartWithWhatIsNotInstalled(t *testing.T) {
 	if title("telegram", 1) != "Otros juegos de Telegram" || title("telegram", 3) != "Otros juegos" || title("all", 3) != "Otros juegos" {
 		t.Fatal(title("telegram", 1), title("telegram", 3), title("all", 3))
 	}
+}
+
+func TestShelfBookGrowsWithoutTouchingTheOthers(t *testing.T) {
+	r := rect{300, 186, 404, 186 + shelfHeight}
+	if left, top, width, height := grownBook(r, 0); left != 300 || top != 186 || width != 104 || height != shelfHeight {
+		t.Fatal("it moves at rest")
+	}
+	for _, spine := range []int32{84, 104, 150} {
+		r.Right = r.Left + spine
+		left, top, width, height := grownBook(r, 1)
+		if width <= float64(spine) || left < float64(r.Left-shelfGap) || left+width > float64(r.Right+shelfGap) {
+			t.Errorf("%d: from %.1f, %.1f wide", spine, left, width)
+		}
+		// The button above ends 14 pixels over the shelf; the ledge is 10 below.
+		if top < float64(r.Top-15) || top+height > float64(r.Bottom+10) {
+			t.Errorf("%d: from %.1f to %.1f", spine, top, top+height)
+		}
+	}
+	surface := makeGlassSurface(640, 640, nil)
+	big := makeGlassSurface(104*cardZoomDetail, shelfHeight*cardZoomDetail, nil)
+	defer surface.close()
+	defer big.close()
+	r.Right = r.Left + 104
+	fill(big.dc, rect{0, 0, int32(big.width), int32(big.height)}, rgb(200, 40, 40))
+	if !drawGrownBook(surface.dc, r, big, 1, cLine) {
+		t.Fatal("not painted")
+	}
+	pGdiFlush.Call()
+	if at := pixelAt(surface, 352, 178); at == 0 {
+		t.Fatal("it did not grow")
+	}
+}
+
+func pixelAt(s *glassSurface, x, y int) uint32 {
+	return *(*uint32)(unsafe.Pointer(s.bits + uintptr(y*s.width+x)*4)) & 0xffffff
 }

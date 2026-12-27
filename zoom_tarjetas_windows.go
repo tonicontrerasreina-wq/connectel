@@ -109,11 +109,8 @@ func drawZoomedCard(hdc uintptr, r rect, game groupedFolder, level float64, butt
 	}
 	const s = cardZoomDetail
 	z := &cardZoom
-	if z.work == nil || z.work.width != w*s || z.work.height != h*s {
-		z.work.close()
-		if z.work = makeGlassSurface(w*s, h*s, nil); z.work == nil {
-			return false
-		}
+	if !prepareZoom(w, h) {
+		return false
 	}
 	if entry.big == nil {
 		big := makeGlassSurface(w*s, h*s, nil)
@@ -143,16 +140,37 @@ func drawZoomedCard(hdc uintptr, r rect, game groupedFolder, level float64, butt
 	scale := 1 + cardHoverGrowth*level
 	width, height := float64(w)*scale, float64(h)*scale
 	left, top := float64(r.Left)-(width-float64(w))/2, float64(r.Top)-(height-float64(h))/2
+	return drawReduced(hdc, z.work, left, top, width, height)
+}
+
+// prepareZoom leaves work ready for a card of this size.
+func prepareZoom(w, h int) bool {
+	const s = cardZoomDetail
+	z := &cardZoom
+	if z.work == nil || z.work.width != w*s || z.work.height != h*s {
+		z.work.close()
+		z.work = makeGlassSurface(w*s, h*s, nil)
+	}
+	return z.work != nil
+}
+
+// drawReduced shows a whole picture at any position and size, also between pixels.
+func drawReduced(hdc uintptr, picture *glassSurface, left, top, width, height float64) bool {
+	z := &cardZoom
 	x, y := math.Floor(left), math.Floor(top)
 	cols, rows := int(math.Ceil(left+width)-x), int(math.Ceil(top+height)-y)
 	if z.out == nil || z.out.width < cols || z.out.height < rows {
+		wide, tall := cols+16, rows+16
+		if z.out != nil {
+			wide, tall = max(wide, z.out.width), max(tall, z.out.height)
+		}
 		z.out.close()
-		if z.out = makeGlassSurface(cols+16, rows+16, nil); z.out == nil {
+		if z.out = makeGlassSurface(wide, tall, nil); z.out == nil {
 			return false
 		}
 	}
 	pGdiFlush.Call()
-	reduceCard(z.out, z.work, cols, rows, left-x, top-y, float64(s)/scale)
+	reduceCard(z.out, picture, cols, rows, left-x, top-y, float64(picture.width)/width)
 	pGlassAlpha.Call(hdc, uintptr(int32(x)), uintptr(int32(y)), uintptr(cols), uintptr(rows), z.out.dc, 0, 0, uintptr(cols), uintptr(rows), uintptr(1<<24|255<<16))
 	return true
 }
