@@ -256,3 +256,62 @@ func TestAdminServer(t *testing.T) {
 		t.Fatal("still on the PC")
 	}
 }
+
+func TestAdminGameOnSeveralPlatforms(t *testing.T) {
+	list := newAdminCatalog()
+	for _, source := range []string{"ea", "steam", "telegram"} {
+		list.add("The Sims 4", source, 0)
+	}
+	list.add("PEAK", "steam", 0)
+	games := list.sorted()
+	if len(games) != 2 {
+		t.Fatalf("%+v", games)
+	}
+	for source, want := range map[string]int{"telegram": 1, "steam": 2, "ea": 1, "epic": 0} {
+		if got := adminMatches(games, source); len(got) != want {
+			t.Errorf("%s: %d games", source, len(got))
+		}
+	}
+	if got := games[1].platforms(); strings.Join(got, " ") != "telegram steam ea" {
+		t.Error(got)
+	}
+}
+
+func TestPanelKeepsItsLightOverItsButtons(t *testing.T) {
+	mouse, changed, previous, lights, animating := glassMouse, glassChanged, glassPrevious, glassLights, glassAnimating
+	defer func() {
+		glassMouse, glassChanged, glassPrevious, glassLights, glassAnimating = mouse, changed, previous, lights, animating
+	}()
+	glassLights, glassAnimating, glassPrevious = map[rect]glassLight{}, true, rect{}
+	panel, button := rect{0, 0, 400, 400}, rect{20, 20, 120, 60}
+	paint := func(x, y int32) (float64, float64) {
+		glassFrame++
+		glassMouse = point{x, y}
+		return glassHoverLevel(panel), glassHoverLevel(button)
+	}
+	paint(-1000, -1000)
+	paint(200, 200)
+	if level, _ := paint(200, 200); level > 0.5 {
+		t.Fatalf("the light jumped to %.2f", level)
+	}
+	time.Sleep(glassFade + 20*time.Millisecond)
+	for i := range int32(10) { // Quickly in and out of the button.
+		glassChanged = time.Now()
+		if level, _ := paint(50+150*(i%2), 40); level < 1 {
+			t.Fatalf("the panel blinked: %.2f", level)
+		}
+	}
+	paint(50, 40)
+	before, _ := paint(50, 40)
+	after, _ := paint(-1000, -1000)
+	if before != 1 || after < 0.8 {
+		t.Fatalf("it went out at once: %.2f %.2f", before, after)
+	}
+	if _, at := glassLightOf(panel); at != (point{50, 40}) {
+		t.Fatalf("the light moved to %v", at)
+	}
+	time.Sleep(glassFade + 20*time.Millisecond)
+	if level, _ := paint(-1000, -1000); level != 0 {
+		t.Fatalf("still lit: %.2f", level)
+	}
+}

@@ -2590,6 +2590,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	pIntersectClipRect.Call(mem, uintptr(dirty.Left), uintptr(dirty.Top), uintptr(dirty.Right), uintptr(dirty.Bottom))
 	defer pRestoreDC.Call(mem, saved)
 	followAdminChanges()
+	glassFrame++
 	if adminPanel.open {
 		ambient.target = ""
 	} else if detailGame != nil {

@@ -250,19 +250,76 @@ func glassMix(a, b uintptr, t float64) uintptr {
 	}
 	return out
 }
-func glassHoverLevel(r rect) float64 {
-	if notificationSuppressBackgroundHover || paintingStaticCard || sortMenuCoversPointer() {
-		return 0
-	}
-	t := math.Min(1, float64(time.Since(glassChanged))/float64(200*time.Millisecond))
+
+// glassLight is the light of one surface. Each one has its own clock, so a
+// panel keeps its light while the pointer crosses the buttons inside it.
+type glassLight struct {
+	from   float64
+	since  time.Time
+	inside bool
+	at     point // Last place of the pointer over it, where the light goes out.
+	frame  uint64
+}
+
+const glassFade = 200 * time.Millisecond
+
+var (
+	glassLights = map[rect]glassLight{}
+	glassFrame  uint64    // Raised with each painting of the window.
+	glassMoved  time.Time // Last movement over a page with large panels.
+	glassTurned time.Time // Last time that a surface began to light up or go out.
+)
+
+func (l glassLight) level(now time.Time) float64 {
+	t := math.Max(0, math.Min(1, float64(now.Sub(l.since))/float64(glassFade)))
 	t = 1 - math.Pow(1-t, 3)
-	if inRect(int(glassMouse.X), int(glassMouse.Y), r) {
-		return t
+	if l.inside {
+		return l.from + (1-l.from)*t
 	}
-	if r == glassPrevious {
-		return 1 - t
+	return l.from * (1 - t)
+}
+
+func glassLightOf(r rect) (float64, point) {
+	if notificationSuppressBackgroundHover || paintingStaticCard || sortMenuCoversPointer() {
+		return 0, glassMouse
 	}
-	return 0
+	now, inside := time.Now(), inRect(int(glassMouse.X), int(glassMouse.Y), r)
+	light, known := glassLights[r]
+	if !known || glassFrame-light.frame > 1 { // It has just appeared here.
+		light = glassLight{since: glassChanged, inside: inside, at: glassMouse}
+		if !inside && r == glassPrevious {
+			light.from = 1
+		}
+	} else if light.inside != inside {
+		light.from, light.since, light.inside = light.level(now), now, inside
+		glassTurned = now
+		animateGlass(mainHWND)
+	}
+	if inside {
+		light.at = glassMouse
+	}
+	light.frame = glassFrame
+	if len(glassLights) > 512 {
+		for key, old := range glassLights {
+			if glassFrame-old.frame > 1 {
+				delete(glassLights, key)
+			}
+		}
+	}
+	glassLights[r] = light
+	return light.level(now), light.at
+}
+
+func glassHoverLevel(r rect) float64 {
+	level, _ := glassLightOf(r)
+	return level
+}
+
+func animateGlass(hwnd uintptr) {
+	if !glassAnimating && hwnd != 0 {
+		glassAnimating = true
+		pSetTimer.Call(hwnd, glassAnimationTimer, wheelFrameInterval(hwnd), 0)
+	}
 }
 func cachedHoverLevel(level float64) float64 { return math.Round(level*8) / 8 }
 func drawGlassPanel(hdc uintptr, r rect, radius int32, style int) {
@@ -271,11 +328,11 @@ func drawGlassPanel(hdc uintptr, r rect, radius int32, style int) {
 	}
 	saved := glassClip(hdc, r, radius)
 	glassBlend(hdc, r, glassTile(style), 255)
-	level := glassHoverLevel(r)
+	level, at := glassLightOf(r)
 	if level > 0 {
 		glassBlend(hdc, r, glassTile(4), byte(160*level))
-		if detailGame == nil && inRect(int(glassMouse.X), int(glassMouse.Y), r) {
-			glassBlend(hdc, rect{glassMouse.X - 110, glassMouse.Y - 90, glassMouse.X + 110, glassMouse.Y + 90}, glassTile(5), byte(255*level))
+		if detailGame == nil {
+			glassBlend(hdc, rect{at.X - 110, at.Y - 90, at.X + 110, at.Y + 90}, glassTile(5), byte(255*level))
 		}
 	}
 	pRestoreDC.Call(hdc, saved)
@@ -375,10 +432,12 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 	if next != glassHover {
 		glassPrevious, glassHover = glassHover, next
 		glassChanged = time.Now()
-		if !glassAnimating {
-			glassAnimating = true
-			pSetTimer.Call(hwnd, glassAnimationTimer, wheelFrameInterval(hwnd), 0)
-		}
+		animateGlass(hwnd)
+	}
+	if settingsVisible || adminPanel.open {
+		// Their panels are lit everywhere, not only over a button.
+		glassMoved = time.Now()
+		animateGlass(hwnd)
 	}
 	if next != (rect{}) && !glassAnimating && (absInt(x-int(glassLightPoint.X)) > 8 || absInt(y-int(glassLightPoint.Y)) > 8) {
 		glassAnimating = true
@@ -408,7 +467,13 @@ func resumeHover(hwnd uintptr) {
 func glassTimer(hwnd uintptr) {
 	glassLightPoint = glassMouse
 	pInvalidateRect.Call(hwnd, 0, 0)
-	if time.Since(glassChanged) >= 215*time.Millisecond {
+	last := glassChanged
+	for _, at := range []time.Time{glassMoved, glassTurned} {
+		if at.After(last) {
+			last = at
+		}
+	}
+	if time.Since(last) >= glassFade+15*time.Millisecond {
 		pKillTimer.Call(hwnd, glassAnimationTimer)
 		glassAnimating = false
 	}

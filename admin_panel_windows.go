@@ -36,6 +36,13 @@ type adminGame struct {
 	users     int
 }
 
+// platforms are those of the game in the order of the tabs.
+func (g adminGame) platforms() []string {
+	list := slices.Clone(g.sources)
+	slices.SortFunc(list, func(a, b string) int { return slices.Index(vaultSources[:], a) - slices.Index(vaultSources[:], b) })
+	return list
+}
+
 func (g adminGame) folder() gameFolder { return gameFolder{Name: g.name, Source: g.sources[0]} }
 
 type adminForm struct {
@@ -710,7 +717,7 @@ func drawAdminUsers(hdc uintptr, w, h int) {
 		case edit.Hidden:
 			color, note = cMuted, "Eliminado para "+u.label()
 		}
-		drawAdminGameRow(hdc, r, g, nonEmpty(edit.Name, all[g.key].Name), note, color, 226)
+		drawAdminGameRow(hdc, r, g, []string{adminPanel.source}, nonEmpty(edit.Name, all[g.key].Name), note, color, 226)
 		drawAdminHit(hdc, rect{r.Right - 216, r.Top + 6, r.Right - 122, r.Bottom - 6}, "Cambiar", "admin_edit_user", g.key, false)
 		if !all[g.key].Hidden {
 			drawAdminHit(hdc, rect{r.Right - 114, r.Top + 6, r.Right - 8, r.Bottom - 6}, hideLabel(edit.Hidden), "admin_hide_user", g.key, false)
@@ -731,8 +738,15 @@ func hideLabel(hidden bool) string {
 	return "Eliminar"
 }
 
-func drawAdminGameRow(hdc uintptr, r rect, g adminGame, renamed, note string, color uintptr, reserved int32) {
-	drawProviderIcon(hdc, rect{r.Left + 12, r.Top + 13, r.Left + 32, r.Top + 33}, g.sources[0])
+// drawAdminGameRow shows first the platform being looked at; the others that
+// are given go at the end of the row.
+func drawAdminGameRow(hdc uintptr, r rect, g adminGame, platforms []string, renamed, note string, color uintptr, reserved int32) {
+	drawProviderIcon(hdc, rect{r.Left + 12, r.Top + 13, r.Left + 32, r.Top + 33}, platforms[0])
+	for i := len(platforms) - 1; i > 0; i-- {
+		end := r.Right - reserved
+		drawProviderIcon(hdc, rect{end - 18, r.Top + 14, end, r.Top + 32}, platforms[i])
+		reserved += 26
+	}
 	name := g.name
 	if renamed != "" {
 		name = renamed
@@ -765,7 +779,7 @@ func drawAdminGames(hdc uintptr, w, h int) {
 		} else if !edit.empty() && edit.Name == "" {
 			note = "Cambiado"
 		}
-		drawAdminGameRow(hdc, r, g, edit.Name, note, color, 12)
+		drawAdminGameRow(hdc, r, g, g.platforms(), edit.Name, note, color, 12)
 		actionHits = append(actionHits, hitRect{R: r, Key: "admin_edit", Text: g.key})
 	})
 	f := adminPanel.form
