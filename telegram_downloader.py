@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.205.0"
+APP_VERSION = "4.206.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -7140,6 +7140,29 @@ class TelegramBackend:
                 job["_cancel_requested"] = True
                 event.set()
 
+    def clear_downloads(self, job_id=""):
+        """Forget one finished download, or all of them. Files are not touched."""
+        with self.state_lock:
+            finished = [key for key, job in self.jobs.items()
+                        if job.get("status") in ("done", "error", "cancelled") and not job.get("_running")
+                        and (not job_id or key == job_id)]
+            if job_id and not finished:
+                raise ValueError("La descarga ya no está en la lista.")
+            # A failed download would otherwise come back when Connectel opens.
+            records = [self.jobs[key].get("pending_record") for key in finished]
+            kept = [saved for saved in self.pending_downloads if not any(saved is record for record in records)]
+            if len(kept) != len(self.pending_downloads):
+                previous, self.pending_downloads = self.pending_downloads, kept
+                try:
+                    self._save_pending_downloads()
+                except Exception:
+                    self.pending_downloads = previous
+                    raise
+            for key in finished:
+                del self.jobs[key]
+                self.download_cancel_events.pop(key, None)
+            return len(finished)
+
     async def resume_download(self, job_id):
         if not self.entity or not self.client or not self.client.is_connected():
             raise RuntimeError("Telegram no está conectado. Vuelve a conectar tu cuenta.")
@@ -7640,6 +7663,8 @@ class Handler(BaseHTTPRequestHandler):
                 job_id = str(body.get("job_id") or "")
                 b.cancel_download(job_id)
                 self._json({"ok": True})
+            elif parsed.path == "/api/downloads/clear":
+                self._json({"ok": True, "removed": b.clear_downloads(str(body.get("job_id") or ""))})
             elif parsed.path == "/api/pause-download":
                 b.pause_download(str(body.get("job_id") or ""))
                 self._json({"ok": True})

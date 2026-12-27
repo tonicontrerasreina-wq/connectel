@@ -925,6 +925,14 @@ func handleShelfAction(hit hitRect, dbl bool) bool {
 			"job_first":  {"/api/prioritize-download", "Este juego se descarga ahora; el otro sigue después"},
 		}[hit.Key]
 		go actionPost(action[0], map[string]any{"job_id": hit.Text}, action[1])
+	case "job_remove", "jobs_clear":
+		if !dbl { // Only the list changes: the files stay on the PC.
+			message := "Descarga quitada de la lista"
+			if hit.Key == "jobs_clear" {
+				message = "Descargas terminadas quitadas de la lista"
+			}
+			go actionPost("/api/downloads/clear", map[string]any{"job_id": hit.Text}, message)
+		}
 	case "job_open":
 		if game, ok := downloadGame(downloadJob{Game: hit.Text}); ok {
 			openGameDetails(game)

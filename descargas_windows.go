@@ -349,9 +349,9 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 		total = 12 + (len(jobs)-active)*downloadRowHeight
 		if active > 0 {
 			total += downloadHeroHeight + 18 + (active-1)*downloadRowHeight
-			if active < len(jobs) {
-				total += downloadHeading
-			}
+		}
+		if active < len(jobs) {
+			total += downloadHeading
 		}
 	}
 	maxScroll := max(0, total-(bottom-top))
@@ -429,8 +429,11 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 				}
 				continue
 			}
-			if i == active && active > 0 {
-				text(hdc, "Terminadas", rect{int32(left + 2), y, int32(right), y + 32}, fontCard, cMuted, dtLeft|dtVCenter|dtSingleLine)
+			if i == active {
+				text(hdc, "Terminadas", rect{int32(left + 2), y, int32(right - 180), y + 32}, fontCard, cMuted, dtLeft|dtVCenter|dtSingleLine)
+				if int(y)+34 > top && int(y) < bottom {
+					button(rect{int32(right - 170), y, int32(right), y + 34}, "Quitar todas", "jobs_clear", "", false)
+				}
 				y += downloadHeading
 			}
 			r := rect{int32(left), y, int32(right), y + downloadRowHeight - 10}
@@ -446,7 +449,8 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 			textLeft, textRight := r.Left+174, r.Right-262
 			titleTop := r.Top + 12
 			if downloadFinished(job) {
-				titleTop = r.Top + 18
+				titleTop, textRight = r.Top+18, r.Right-312
+				button(rect{r.Right - 54, r.Top + 24, r.Right - 14, r.Top + 64}, "×", "job_remove", job.ID, false)
 			}
 			text(hdc, downloadTitle(job), rect{textLeft, titleTop, textRight, titleTop + 26}, fontCard, cText, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			color := cMuted
@@ -458,9 +462,9 @@ func drawDownloadsPage(hdc uintptr, w, h int) {
 				drawDownloadBar(hdc, rect{textLeft, r.Bottom - 20, textRight, r.Bottom - 12}, percent, coverAccent(cover))
 				controls(job, r.Right-244, r.Top+24)
 			} else if known {
-				button(rect{r.Right - 124, r.Top + 24, r.Right - 14, r.Top + 64}, "Ver juego", "job_open", game.Name, job.Status == "done")
+				button(rect{r.Right - 174, r.Top + 24, r.Right - 64, r.Top + 64}, "Ver juego", "job_open", game.Name, job.Status == "done")
 				if job.Status == "done" && game.Source == "telegram" {
-					button(rect{r.Right - 244, r.Top + 24, r.Right - 134, r.Top + 64}, "Abrir carpeta", "job_folder", game.Name, false)
+					button(rect{r.Right - 294, r.Top + 24, r.Right - 184, r.Top + 64}, "Abrir carpeta", "job_folder", game.Name, false)
 				}
 			}
 			if known {

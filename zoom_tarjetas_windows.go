@@ -41,6 +41,7 @@ var (
 	pTextMetrics      = gdi32.NewProc("GetTextMetricsW")
 	pGetObject        = gdi32.NewProc("GetObjectW")
 	pCreateFontObject = gdi32.NewProc("CreateFontIndirectW")
+	pCardStretch      = gdi32.NewProc("StretchBlt")
 )
 
 func disposeCardZoom() {
@@ -100,6 +101,11 @@ func cardZoomLevel(game gameFolder, bounds rect) float64 {
 	return level
 }
 
+// cardArtworkReady: painting the card now would give the same cover it shows.
+func cardArtworkReady(entry staticGameCard, game groupedFolder, w int) bool {
+	return groupedCardCover(game, w-4, 138) == entry.url && bitmapVersion(getArtwork(entry.url)) == entry.cover
+}
+
 // drawZoomedCard paints a growing card and tells whether it could.
 func drawZoomedCard(hdc uintptr, r rect, game groupedFolder, level float64, buttons func(dc uintptr)) bool {
 	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
@@ -112,7 +118,10 @@ func drawZoomedCard(hdc uintptr, r rect, game groupedFolder, level float64, butt
 	if !prepareZoom(w, h) {
 		return false
 	}
-	if entry.big == nil {
+	// The picture may have left the memory after the card was painted. Painting
+	// the card again would lose its cover, so the finished one is enlarged.
+	kept := entry.big == nil && entry.cover != 0 && !cardArtworkReady(entry, game, w)
+	if entry.big == nil && !kept {
 		big := makeGlassSurface(w*s, h*s, nil)
 		if big == nil {
 			return false
@@ -128,7 +137,12 @@ func drawZoomedCard(hdc uintptr, r rect, game groupedFolder, level float64, butt
 		entry.big = big
 		staticGameCards[catalogKey(game.gameFolder)] = entry
 	}
-	pBitBlt.Call(z.work.dc, 0, 0, uintptr(w*s), uintptr(h*s), entry.big.dc, 0, 0, srccopy)
+	if kept {
+		pSetStretchBltMode.Call(z.work.dc, 4)
+		pCardStretch.Call(z.work.dc, 0, 0, uintptr(w*s), uintptr(h*s), entry.surface.dc, 0, 0, uintptr(w), uintptr(h), srccopy)
+	} else {
+		pBitBlt.Call(z.work.dc, 0, 0, uintptr(w*s), uintptr(h*s), entry.big.dc, 0, 0, srccopy)
+	}
 	paintEnlarged(r, func(dc uintptr) {
 		strokeRound(dc, r, glassMix(cLine, cText, 0.12+0.25*cachedHoverLevel(level)), 1, 24)
 		paintingCardButtons = true

@@ -95,6 +95,9 @@ func TestDownloadsShowTheCoverOfTheGameNotTheFile(t *testing.T) {
 	if r, g := at(covers[second.Name]); g < 200 || r > 60 {
 		t.Fatalf("finished download has no cover: r=%d g=%d", r, g)
 	}
+	if keys["job_remove"] != 1 || keys["jobs_clear"] != 1 {
+		t.Fatalf("finished downloads cannot be removed: %v", keys)
+	}
 	if keys["job_pause"] != 1 || keys["job_cancel"] != 1 || keys["job_folder"] != 1 {
 		t.Fatalf("missing controls: %v", keys)
 	}
@@ -216,5 +219,76 @@ func BenchmarkDecodeArtwork(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		decodeArtwork(raw)
+	}
+}
+
+func TestOnlyFinishedDownloadsCanBeRemoved(t *testing.T) {
+	surface := makeGlassSurface(1100, 700, nil)
+	if surface == nil {
+		t.Fatal("could not create graphics surface")
+	}
+	defer surface.close()
+	for name, c := range map[string]struct {
+		jobs        map[string]downloadJob
+		remove, all int
+	}{
+		"finished": {map[string]downloadJob{"d": {ID: "d", Status: "done"}, "e": {ID: "e", Status: "error"}, "c": {ID: "c", Status: "cancelled"}}, 3, 1},
+		"active":   {map[string]downloadJob{"r": {ID: "r", Status: "downloading"}, "p": {ID: "p", Status: "paused"}}, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withDownloads(t, nil, c.jobs)
+			drawDownloadsPage(surface.dc, 1100, 700)
+			keys := map[string]int{}
+			for _, hit := range actionHits {
+				keys[hit.Key]++
+			}
+			if keys["job_remove"] != c.remove || keys["jobs_clear"] != c.all {
+				t.Fatalf("%v", keys)
+			}
+		})
+	}
+}
+
+// A cover that left the memory must stay on the card while it grows.
+func TestZoomedCardKeepsItsCover(t *testing.T) {
+	game := gameFolder{Name: "Prueba Zoom", Source: "steam", SourceID: "77"}
+	withDownloads(t, []gameFolder{game}, nil)
+	const url = "https://covers.example.com/zoom.jpg"
+	fakeCover(t, game, url, color.RGBA{220, 30, 30, 255})
+	group := groupedFolder{gameFolder: game, Variants: []gameFolder{game}}
+	surface := makeGlassSurface(400, 320, nil)
+	if surface == nil {
+		t.Fatal("could not create graphics surface")
+	}
+	defer surface.close()
+	defer disposeCardZoom()
+	key, r := catalogKey(game), rect{40, 30, 340, 278}
+	defer func() {
+		staticGameCards[key].close()
+		delete(staticGameCards, key)
+	}()
+	red := func() bool {
+		if !drawZoomedCard(surface.dc, r, group, 1, func(uintptr) {}) {
+			t.Fatal("the card was not painted")
+		}
+		p, _, _ := gdi32.NewProc("GetPixel").Call(surface.dc, 190, 90)
+		return p&255 > 180 && p>>8&255 < 80
+	}
+	drawCachedGameCard(surface.dc, r, group)
+	artwork.Lock()
+	kept := artwork.images[url]
+	delete(artwork.images, url)
+	artwork.Unlock()
+	if !red() {
+		t.Fatal("the cover disappeared under the pointer")
+	}
+	if staticGameCards[key].big != nil {
+		t.Fatal("kept the enlarged picture although the cover may return")
+	}
+	artwork.Lock()
+	artwork.images[url] = kept
+	artwork.Unlock()
+	if !red() || staticGameCards[key].big == nil {
+		t.Fatal("the detailed picture was not used")
 	}
 }

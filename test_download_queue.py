@@ -109,6 +109,22 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(self.started, [1])
         self.run_async(run())
 
+    def test_finished_downloads_can_be_removed(self):
+        b = self.b
+        failed, other = {"ids": [2]}, {"ids": [3]}
+        b.pending_downloads = [failed, other]
+        b.jobs = {"done": {"status": "done"}, "failed": {"status": "error", "pending_record": failed},
+                  "cancelled": {"status": "cancelled"}, "closing": {"status": "done", "_running": True},
+                  "paused": {"status": "paused", "pending_record": other}, "moving": {"status": "downloading"}}
+        self.assertEqual(b.clear_downloads("done"), 1)
+        self.assertNotIn("done", b.jobs)
+        for busy in ("paused", "moving", "closing", "unknown"):
+            with self.assertRaisesRegex(ValueError, "lista"):
+                b.clear_downloads(busy)
+        self.assertEqual(b.clear_downloads(), 2)
+        self.assertEqual(sorted(b.jobs), ["closing", "moving", "paused"])
+        self.assertEqual(b.pending_downloads, [other])
+
 
 class SpaceTests(unittest.TestCase):
     def setUp(self):
