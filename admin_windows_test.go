@@ -389,3 +389,34 @@ func TestAdminKeyScript(t *testing.T) {
 		t.Fatalf("the key was replaced: %s", out)
 	}
 }
+
+func TestAdminPasswordScript(t *testing.T) {
+	isolateAdmin(t)
+	public, err := createAdminKey(adminKeyPath(), "la de antes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminPublicKeys = []string{public}
+	change := func(current string) (string, error) {
+		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+			"function Read-Host($text) { $p = 'nueva'; if ($text -like '*actual*') { $p = '"+current+"' }; ConvertTo-SecureString $p -AsPlainText -Force }; & .\\scripts\\cambiar_clave_admin.ps1")
+		cmd.Env = append(os.Environ(), "PSModulePath=")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := change("otra"); err == nil {
+		t.Fatalf("changed without the password: %s", out)
+	}
+	if _, err := openAdminKey(adminKeyPath(), "la de antes"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := change("la de antes"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, err := openAdminKey(adminKeyPath(), "nueva"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAdminKey(adminKeyPath(), "la de antes"); !errors.Is(err, errAdminPassword) {
+		t.Fatalf("the old password still works: %v", err)
+	}
+}
