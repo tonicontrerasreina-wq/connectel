@@ -9,6 +9,9 @@ func TestRestoredCoversSurviveWrongMetadataAndWorkOffline(t *testing.T) {
 		{"HITMAN 3", restoredHitmanURL},
 		{"Egging On", restoredEggingURL},
 		{"Photomaly", restoredPhotomalyURL},
+		{"UEBS 2", restoredUebsURL},
+		{"UEBS II", restoredUebsURL},
+		{"Ultimate Epic Battle Simulator 2", restoredUebsURL},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			g := gameFolder{Name: item.name, Source: "telegram"}
@@ -42,7 +45,7 @@ func TestRestoredCoversSurviveWrongMetadataAndWorkOffline(t *testing.T) {
 }
 
 func TestRestoredCoversDoNotOverrideOtherGames(t *testing.T) {
-	for _, name := range []string{"HITMAN 2", "HITMAN World of Assassination", "Photomaly 2", "Egging On Demo", "Portal 2"} {
+	for _, name := range []string{"HITMAN 2", "HITMAN World of Assassination", "Photomaly 2", "Egging On Demo", "Portal 2", "UEBS", "Ultimate Epic Battle Simulator"} {
 		if restoredCoverURL(name) != "" {
 			t.Fatalf("unrelated title overridden: %s", name)
 		}

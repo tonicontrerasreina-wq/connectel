@@ -109,6 +109,13 @@ func requestOfficialHorizontalCover(name string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		if id := hiddenStoreIDs[key]; id != "" {
+			// The search does not know this name: its page is already known.
+			if store, err := steamMetadata(ctx, id); err == nil && sameStoreGameTitle(name, store.Title) && isStoreCover(store.Cover) {
+				addHistoricalCover(key, store.Cover)
+				return
+			}
+		}
 		endpoint := "https://store.steampowered.com/api/storesearch/?term=" + url.QueryEscape(cleanGameTitle(name)) + "&l=spanish&cc=es"
 		data, err := catalogRead(ctx, endpoint)
 		if err != nil {
@@ -131,15 +138,19 @@ func requestOfficialHorizontalCover(name string) {
 			if err != nil || !sameStoreGameTitle(name, store.Title) || !isStoreCover(store.Cover) {
 				continue
 			}
-			historicalCovers.Lock()
-			historicalCovers.byTitle[key] = append(historicalCovers.byTitle[key], store.Cover)
-			historicalCovers.Unlock()
-			if mainHWND != 0 {
-				pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0)
-			}
+			addHistoricalCover(key, store.Cover)
 			return
 		}
 	}()
+}
+
+func addHistoricalCover(key, cover string) {
+	historicalCovers.Lock()
+	historicalCovers.byTitle[key] = append(historicalCovers.byTitle[key], cover)
+	historicalCovers.Unlock()
+	if mainHWND != 0 {
+		pPostMessageW.Call(mainHWND, wmAppRefresh, 0, 0)
+	}
 }
 
 // Old catalog records can contain a horizontal store cover even when the

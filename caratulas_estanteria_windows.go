@@ -127,7 +127,7 @@ func findShelfArt(key, name, appID string) {
 var hiddenStoreIDs = map[string]string{
 	"rocketleague": "252950", "fallguys": "1097150", "hitman3": "1659040", "eldengring": "1245620", "assassinsscreed4blackflag": "242050",
 	"assassinscreed4blackflag": "242050", "grandthefautovenchanced": "3240220", "grandtheftautov": "271590", "grandtheftautovlegacy": "271590",
-	"uebs2": "1468720", "beamng": "284160", "fireworksmania": "1079260", "lossims4": "1222670",
+	"uebs2": "1468720", "uebsii": "1468720", "beamng": "284160", "fireworksmania": "1079260", "lossims4": "1222670",
 }
 
 func lookupShelfArt(ctx context.Context, name, appID string) (shelfArt, error) {
