@@ -370,8 +370,10 @@ func TestPanelKeepsItsLightOverItsButtons(t *testing.T) {
 func TestAdminKeyScript(t *testing.T) {
 	isolateAdmin(t)
 	run := func() (string, error) {
-		out, err := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-			"function Read-Host { ConvertTo-SecureString 'clave de prueba' -AsPlainText -Force }; & .\\scripts\\crear_llave_admin.ps1").CombinedOutput()
+		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+			"function Read-Host { ConvertTo-SecureString 'clave de prueba' -AsPlainText -Force }; & .\\scripts\\crear_llave_admin.ps1")
+		cmd.Env = append(os.Environ(), "PSModulePath=") // That of PowerShell 7 breaks Windows PowerShell.
+		out, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
 	out, err := run()
