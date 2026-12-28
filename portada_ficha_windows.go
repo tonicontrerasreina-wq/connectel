@@ -158,9 +158,25 @@ func logoPieces(logo *gameBitmap) [][]int {
 	return pieces
 }
 
+// logoContour lists the pixels of a piece that touch the page.
+func logoContour(logo *gameBitmap, piece []int) []int {
+	solid := func(x, y int) bool {
+		return x >= 0 && y >= 0 && x < logo.width && y < logo.height && logo.pixels[(y*logo.width+x)*4+3] >= 128
+	}
+	var contour []int
+	for _, i := range piece {
+		x, y := i/4%logo.width, i/4/logo.width
+		if solid(x, y) && !(solid(x-1, y) && solid(x+1, y) && solid(x, y-1) && solid(x, y+1)) {
+			contour = append(contour, i)
+		}
+	}
+	return contour
+}
+
 // logoForTheme changes what nobody could see over the page. The greys of a
 // logo in black or white are inverted, as publishers do in their two versions.
-// In the others, only the letters that would vanish change.
+// In the others, only the letters that would vanish change. Letters with an
+// outline of their own are already readable: inverted, it would shine like neon.
 func logoForTheme(logo *gameBitmap, light bool) *gameBitmap {
 	pixels := append([]byte(nil), logo.pixels...)
 	target, changed := 255.0, false
@@ -183,11 +199,14 @@ func logoForTheme(logo *gameBitmap, light bool) *gameBitmap {
 		}
 	}
 	pieces := logoPieces(logo)
-	var whole []int
+	var whole, largest []int
 	for _, piece := range pieces {
 		whole = append(whole, piece...)
+		if len(piece) > len(largest) {
+			largest = piece
+		}
 	}
-	if logoHidden(pixels, whole, light) >= 0.6 {
+	if logoHidden(pixels, whole, light) >= 0.6 && logoHidden(pixels, logoContour(logo, largest), light) >= 0.3 {
 		recolour(whole, false)
 	}
 	for _, piece := range pieces {
