@@ -80,6 +80,27 @@ func loadDetailPicture(target string, large bool) detailPicture {
 
 // ---- Logo -----------------------------------------------------------------
 
+// removeLogoGlow leaves only the letters of a logo surrounded by a neon light:
+// it reaches the border of the picture and looks like a box over the page. Dark
+// shadows and the soft edges of the letters are not a glow.
+func removeLogoGlow(pixels []byte) {
+	glow, solid := 0, 0
+	for i := 0; i < len(pixels); i += 4 {
+		p := pixels[i : i+4]
+		if p[3] >= 240 {
+			solid++
+		} else if p[3] >= 8 && p[3] < 200 && max(int(p[0]), max(int(p[1]), int(p[2]))) >= 120 {
+			glow++
+		}
+	}
+	if solid < 200 || glow < solid {
+		return
+	}
+	for i := 3; i < len(pixels); i += 4 {
+		pixels[i] = byte(255 * smoothstep((float64(pixels[i])-185)/60))
+	}
+}
+
 // decodeLogo trims the transparent border. Pictures with a background are
 // rejected: they would look like a sticker over the page.
 func decodeLogo(raw []byte) *gameBitmap {
@@ -93,6 +114,7 @@ func decodeLogo(raw []byte) *gameBitmap {
 	}
 	full := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
 	draw.Draw(full, full.Rect, img, img.Bounds().Min, draw.Src)
+	removeLogoGlow(full.Pix)
 	left, top, right, bottom, solid := cfg.Width, cfg.Height, 0, 0, 0
 	for y := 0; y < cfg.Height; y++ {
 		for x := 0; x < cfg.Width; x++ {

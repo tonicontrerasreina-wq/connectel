@@ -201,3 +201,28 @@ func TestSpanishDescriptionsAreKept(t *testing.T) {
 		t.Fatal("a damaged file must give an empty map")
 	}
 }
+
+func TestNeonGlowIsRemovedFromLogos(t *testing.T) {
+	picture := func(around color.NRGBA) *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, 200, 100))
+		for y := range 100 {
+			for x := range 200 {
+				img.SetNRGBA(x, y, around)
+				if x >= 60 && x < 140 && y >= 30 && y < 70 {
+					img.SetNRGBA(x, y, color.NRGBA{255, 241, 186, 255})
+				}
+			}
+		}
+		return img
+	}
+	neon := picture(color.NRGBA{255, 218, 73, 40})
+	removeLogoGlow(neon.Pix)
+	if neon.NRGBAAt(5, 5).A != 0 || neon.NRGBAAt(100, 50).A != 255 {
+		t.Fatal("the glow goes and the letters stay")
+	}
+	shadow := picture(color.NRGBA{0, 0, 0, 40})
+	removeLogoGlow(shadow.Pix)
+	if shadow.NRGBAAt(5, 5).A != 40 {
+		t.Fatal("a dark shadow is not a glow")
+	}
+}
