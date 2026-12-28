@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.210.0"
+APP_VERSION = "4.211.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -4733,6 +4733,11 @@ TELEGRAM_REFERENCE_EXPIRED = tuple(
     cls for name in ("FileReferenceExpiredError", "FilerefUpgradeNeededError")
     if (cls := getattr(errors, name, None)) is not None
 )
+TELEGRAM_TURBO_START = 4  # Connections opened before measuring anything.
+TELEGRAM_TURBO_SAMPLE_SECONDS = 3
+# Blocks half received when a transfer stops, by temporary file: a dropped
+# Wi-Fi connection or a pause does not download them again.
+_telegram_partial_blocks = {}
 _TDLIB_DOWNLOAD_LOCK = threading.Lock()
 _telegram_worker_override = contextvars.ContextVar("telegram_worker_override", default=None)
 
@@ -5067,15 +5072,22 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
     resumed = await asyncio.to_thread(_telegram_load_resume, temp_path, state_path, identity, sizes, cancel_check)
     # If there is no VALID resume map, reset the sparse file. A .part of the
     # correct length alone is never considered a completed download.
+    saved_identity, saved_partial = _telegram_partial_blocks.pop(str(temp_path), (None, {}))
+    partial = {}
     if not resumed:
         state_path.unlink(missing_ok=True)
         with temp_path.open("wb") as f:
             f.truncate(expected_size)
+    elif saved_identity == identity:
+        for index, (done, digest) in saved_partial.items():
+            if index not in resumed and await asyncio.to_thread(
+                    _telegram_local_digest, temp_path, index * section_bytes, done, cancel_check) == digest.hexdigest():
+                partial[index] = (done, digest)
     count = len(sizes)
     completed = dict(resumed)
     complete_bytes = sum(sizes[i] for i in completed)
     inflight = {}
-    progress_callback(complete_bytes, expected_size)
+    progress_callback(complete_bytes + sum(done for done, _ in partial.values()), expected_size)
     missing = asyncio.Queue()
     for i in range(count):
         if i not in completed:
@@ -5118,6 +5130,10 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
     pending_reads = 0
     write_seconds = 0.0
     hash_seconds = 0.0
+    received_bytes = 0
+
+    def received():
+        return min(expected_size, complete_bytes + sum(inflight.values()) + sum(done for done, _ in partial.values()))
 
     def report(force=False):
         nonlocal last_report
@@ -5126,27 +5142,26 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
         if not force and now - last_report < 0.25:
             return
         last_report = now
-        progress_callback(min(expected_size, complete_bytes + sum(inflight.values())), expected_size)
+        progress_callback(received(), expected_size)
         reads = getattr(telemetry, "reads", None)
         if callable(reads):
             reads(pending_reads)
 
     limiter.check = lambda: report(force=True)
 
-    async def worker(worker_client, section_limit=None):
-        nonlocal complete_bytes, peak_connections, write_seconds, hash_seconds, pending_reads
-        sections_done = 0
+    async def worker(worker_client, wanted=None):
+        nonlocal complete_bytes, peak_connections, write_seconds, hash_seconds, pending_reads, received_bytes
         with temp_path.open("r+b", buffering=0) as fd:
-            while not missing.empty():
+            while not missing.empty() and (wanted is None or wanted()):
                 try:
                     index = missing.get_nowait()
                     report_pending()
                 except asyncio.QueueEmpty:
                     return
                 offset = index * section_bytes
-                remaining = sizes[index]
-                h = hashlib.sha256()
-                inflight[index] = 0
+                # Continue a block that was interrupted half way.
+                inflight[index], h = partial.pop(index, None) or (0, hashlib.sha256())
+                remaining = sizes[index] - inflight[index]
                 client_key = id(worker_client)
                 active_clients[client_key] = active_clients.get(client_key, 0) + 1
                 peak_connections = max(peak_connections, len(active_clients))
@@ -5154,7 +5169,7 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                     telemetry(len(active_clients))
                 try:
                     stream = worker_client.iter_download(
-                        message, offset=offset, stride=TELEGRAM_CHUNK_BYTES,
+                        message, offset=offset + inflight[index], stride=TELEGRAM_CHUNK_BYTES,
                         request_size=TELEGRAM_CHUNK_BYTES, chunk_size=TELEGRAM_CHUNK_BYTES,
                         file_size=expected_size,
                         limit=(remaining + TELEGRAM_CHUNK_BYTES - 1) // TELEGRAM_CHUNK_BYTES,
@@ -5185,6 +5200,7 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                             hash_seconds += time.perf_counter() - operation_start
                             inflight[index] += len(chunk)
                             remaining -= len(chunk)
+                            received_bytes += len(chunk)
                             report()
                             if remaining == 0:
                                 break
@@ -5207,7 +5223,9 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                     _telegram_save_resume(state_path, identity, completed)
                     report()
                 except BaseException:
-                    inflight.pop(index, None)
+                    done = inflight.pop(index, 0)
+                    if index not in completed and 0 < done < sizes[index] and done % TELEGRAM_CHUNK_BYTES == 0:
+                        partial[index] = (done, h)
                     raise
                 finally:
                     active_clients[client_key] -= 1
@@ -5216,13 +5234,10 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                     if telemetry:
                         telemetry(len(active_clients))
                     missing.task_done()
-                sections_done += 1
-                if section_limit is not None and sections_done >= section_limit:
-                    return
 
     # Interleave ranges on each existing connection so it can keep transferring
     # while an individual MTProto request is waiting on the round trip.
-    lane_count = min(missing.qsize(), 1 if concurrency == 1 else len(worker_clients) * 2) if use_pipeline else len(worker_clients)
+    lane_count = min(missing.qsize(), 1 if concurrency == 1 else len(worker_clients) * 4) if use_pipeline else len(worker_clients)
     tasks = []
     controller = None
     try:
@@ -5232,74 +5247,108 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            limit = min(2, concurrency)
+            limit = min(2 if mode == "auto" else TELEGRAM_TURBO_START, concurrency)
+            if mode == "custom":
+                limit = concurrency
             max_connections = concurrency
+            lanes_per_connection = 2 if use_pipeline else 1
             transient_failures = 0
-            while not missing.empty():
-                enabled = mode != "normal"
-                requested = min(limit if enabled else 1, missing.qsize(), max_connections)
-                if actual_telethon and len(worker_clients) < requested:
-                    needed = requested - len(worker_clients)
-                    new_clients = await asyncio.gather(
-                        *(_telegram_extra_client(client) for _ in range(needed)))
-                    for extra in new_clients:
-                        if extra is not None:
-                            extras.append(extra)
-                            worker_clients.append(extra)
-                    if len(worker_clients) < requested:
+            progress_mark = complete_bytes
+
+            async def controlled(**sample):
+                sample.update(enabled=True, maximum=max_connections, start=limit)
+                controller.stdin.write((json.dumps(sample) + "\n").encode())
+                await controller.stdin.drain()
+                response = await asyncio.wait_for(controller.stdout.readline(), timeout=5)
+                return max(1, min(max_connections, int(json.loads(response)["limit"])))
+
+            async def open_connection():
+                extra = await _telegram_extra_client(client)
+                if extra is not None:
+                    extras.append(extra)
+                    worker_clients.append(extra)
+
+            # Every connection asks for its next block as soon as it finishes
+            # one: a slow peer never leaves the others waiting. The controller
+            # changes the number of connections while they keep transferring.
+            lanes = {}
+            openers = set()
+            opening = 0
+            sample_bytes, sample_started = received_bytes, time.monotonic()
+            while lanes or openers or not missing.empty():
+                if openers and all(task.done() for task in openers):
+                    openers.clear()
+                    if len(worker_clients) < opening:
                         max_connections = len(worker_clients)
-                lanes = min(requested, len(worker_clients))
-                before = complete_bytes
-                started = time.monotonic()
-                # Bound each measurement window so the controller can actually
-                # adjust Turbo while a large file is still transferring.
-                # Several sections per lane let fast peers keep working while
-                # a slower peer is completing its first request.
-                window = 1 if mode == "auto" else 4
-                tasks = [asyncio.create_task(worker(worker_clients[i], section_limit=window))
-                         for i in range(lanes)]
-                try:
-                    await asyncio.gather(*tasks)
-                    transient_failures = 0
-                except (OSError, asyncio.TimeoutError, ValueError) as exc:
-                    if isinstance(exc, ValueError) and "Request was unsuccessful" not in str(exc):
-                        raise
+                requested = min(limit, max_connections)
+                if actual_telethon and not openers and len(worker_clients) < requested and not missing.empty():
+                    opening = requested
+                    openers = {asyncio.create_task(open_connection())
+                               for _ in range(requested - len(worker_clients))}
+                for slot in range(min(requested, len(worker_clients))):
+                    busy = sum(1 for used in lanes.values() if used == slot)
+                    for _ in range(min(lanes_per_connection - busy, missing.qsize())):
+                        lanes[asyncio.create_task(worker(
+                            worker_clients[slot], lambda slot=slot: slot < limit))] = slot
+                if missing.empty() and not lanes:
+                    break
+                tasks = [*lanes, *openers]
+                pause = max(0.05, sample_started + TELEGRAM_TURBO_SAMPLE_SECONDS - time.monotonic())
+                finished, _ = await asyncio.wait([task for task in tasks if not task.done()] or tasks,
+                                                 timeout=pause, return_when=asyncio.FIRST_COMPLETED)
+                failure = None
+                for task in [task for task in lanes if task.done()]:
+                    del lanes[task]
+                    if task.cancelled():
+                        raise asyncio.CancelledError()
+                    exc = task.exception()
+                    if exc is None:
+                        continue
+                    transient = (isinstance(exc, (OSError, asyncio.TimeoutError)) and not _telegram_is_disk_error(exc)
+                                 or isinstance(exc, ValueError) and "Request was unsuccessful" in str(exc))
+                    if not transient:
+                        raise exc
+                    failure = failure or exc
+                if failure is not None:
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
-                    if _telegram_is_disk_error(exc):
-                        raise
+                    lanes.clear()
+                    openers.clear()
+                    if complete_bytes > progress_mark:
+                        transient_failures = 0
+                    progress_mark = complete_bytes
                     transient_failures += 1
                     if transient_failures > 3:
-                        raise
+                        raise failure
+                    # A connection that failed may be closed for good: open
+                    # new ones instead of failing again with the same.
+                    if actual_telethon:
+                        broken = extras[:]
+                        extras.clear()
+                        worker_clients[:] = [client]
+                        await asyncio.gather(*(c.disconnect() for c in broken), return_exceptions=True)
                     missing = asyncio.Queue()
                     for index in range(count):
                         if index not in completed:
                             missing.put_nowait(index)
                     report_pending()
-                    sample = {"bytes": 0, "seconds": 0, "failed": True,
-                              "enabled": enabled, "maximum": max_connections}
-                    controller.stdin.write((json.dumps(sample) + "\n").encode())
-                    await controller.stdin.drain()
-                    response = await asyncio.wait_for(controller.stdout.readline(), timeout=5)
-                    limit = max(1, min(max_connections, int(json.loads(response)["limit"])))
+                    limit = await controlled(bytes=0, seconds=0, failed=True)
                     for _ in range(2 ** (transient_failures - 1)):
-                        progress_callback(min(expected_size, complete_bytes), expected_size)
+                        progress_callback(received(), expected_size)
                         await asyncio.sleep(1)
+                    sample_bytes, sample_started = received_bytes, time.monotonic()
                     continue
-                sample = {"bytes": complete_bytes-before, "seconds": time.monotonic()-started,
-                          "failed": False, "enabled": enabled, "maximum": max_connections}
-                controller.stdin.write((json.dumps(sample) + "\n").encode())
-                await controller.stdin.drain()
-                response = await asyncio.wait_for(controller.stdout.readline(), timeout=5)
-                limit = max(1, min(max_connections, int(json.loads(response)["limit"])))
-                # Turbo deliberately keeps the full pool between waves. Auto
-                # and Normal shrink it when their measured limit decreases.
-                keep = max(limit, lanes) if mode in ("turbo", "custom") else limit if enabled else 1
-                while actual_telethon and len(worker_clients) > keep:
-                    extra = worker_clients.pop()
-                    extras.remove(extra)
-                    await extra.disconnect()
+                now = time.monotonic()
+                if now - sample_started >= TELEGRAM_TURBO_SAMPLE_SECONDS:
+                    if not openers:  # Measured with a stable number of connections.
+                        limit = await controlled(bytes=received_bytes - sample_bytes,
+                                                 seconds=now - sample_started, failed=False)
+                    sample_bytes, sample_started = received_bytes, now
+            tasks = list(openers)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         else:
             tasks = [asyncio.create_task(worker(worker_clients[index % len(worker_clients)]))
                      for index in range(lane_count)]
@@ -5342,6 +5391,8 @@ async def download_telegram_media(client, message, temp_path: Path, expected_siz
                 return
             raise
     finally:
+        if partial:
+            _telegram_partial_blocks[str(temp_path)] = (identity, partial)
         if telemetry:
             telemetry(0)
         if controller:

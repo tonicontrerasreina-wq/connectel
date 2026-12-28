@@ -581,6 +581,43 @@ class TelegramV427Tests(unittest.TestCase):
                             root / 'x.part', len(payload), lambda *_: None))
             self.assertLess(events.index(('start', 32 * 1024 * 1024)), events.index(('slow-ready', 0)))
             self.assertEqual((root / 'x.part').read_bytes(), payload)
+    def test_turbo_keeps_half_received_blocks_after_a_drop(self):
+        executable = os.environ.get("CONNECTEL_TEST_EXECUTABLE")
+        if not executable:
+            self.skipTest("Set CONNECTEL_TEST_EXECUTABLE")
+        section = 8 * 1024 * 1024
+        payload = b"".join(bytes([n]) * (1024 * 1024) for n in range(33))
+        class Dropped(FakeClient):
+            online = False
+            async def iter_download(self, message, **kwargs):
+                received = 0
+                async for chunk in super().iter_download(message, **kwargs):
+                    if not self.online and kwargs["offset"] >= section and received >= 4 * 1024 * 1024:
+                        raise ConnectionError("offline")
+                    received += len(chunk)
+                    yield chunk
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "vault-preferences.json").write_text(json.dumps({"download_mode": "turbo"}), encoding="utf8")
+            path = root / "x.part"
+            client = Dropped(payload)
+            def transfer():
+                asyncio.run(app.download_telegram_media(client, FakeMessage("x.zip", "x", len(payload)),
+                            path, len(payload), lambda *_: None))
+            with patch.object(app, "APP_DIR", root), patch.dict(os.environ, {
+                    "CONNECTEL_EXECUTABLE": executable, "TV_DOWNLOAD_WORKERS": "2"}):
+                real_sleep = asyncio.sleep
+                with patch.object(app.asyncio, "sleep", lambda seconds: real_sleep(0)):
+                    try:
+                        transfer()
+                    except ConnectionError:
+                        client.lanes.clear()
+                        client.online = True
+                        transfer()
+            self.assertEqual(path.read_bytes(), payload)
+            self.assertTrue(any(offset % section for offset in client.lanes), client.lanes)
+            self.assertNotIn(str(path), app._telegram_partial_blocks)
+
     def test_transient_network_retry_and_cancellation(self):
         calls = []
         async def transfer(*args):

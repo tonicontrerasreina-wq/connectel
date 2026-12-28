@@ -83,6 +83,7 @@ func serveTurboController(input io.Reader, output io.Writer) error {
 		Failed  bool    `json:"failed"`
 		Enabled bool    `json:"enabled"`
 		Maximum int     `json:"maximum"`
+		Start   int     `json:"start"` // Connections already open on the first sample.
 	}
 	scanner := bufio.NewScanner(input)
 	encoder := json.NewEncoder(output)
@@ -94,6 +95,7 @@ func serveTurboController(input io.Reader, output io.Writer) error {
 		}
 		if controller == nil {
 			controller = newTurboController(event.Maximum)
+			controller.limit = max(1, min(event.Start, controller.maximum))
 		}
 		if err := encoder.Encode(struct {
 			Limit int `json:"limit"`
