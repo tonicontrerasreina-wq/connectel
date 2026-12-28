@@ -173,6 +173,19 @@ func logoContour(logo *gameBitmap, piece []int) []int {
 	return contour
 }
 
+// logoHasBothTones tells whether a piece that would vanish also has enough
+// solid pixels of the opposite tone to be read, as white letters with a black
+// outline and a thin white one around it. Soft shadows do not count.
+func logoHasBothTones(pixels []byte, piece []int, light bool) bool {
+	var solid []int
+	for _, i := range piece {
+		if pixels[i+3] >= 200 {
+			solid = append(solid, i)
+		}
+	}
+	return logoHidden(pixels, solid, !light) >= 0.2
+}
+
 // logoForTheme changes what nobody could see over the page. The greys of a
 // logo in black or white are inverted, as publishers do in their two versions.
 // In the others, only the letters that would vanish change. Letters with an
@@ -206,7 +219,7 @@ func logoForTheme(logo *gameBitmap, light bool) *gameBitmap {
 			largest = piece
 		}
 	}
-	if logoHidden(pixels, whole, light) >= 0.6 && logoHidden(pixels, logoContour(logo, largest), light) >= 0.3 {
+	if logoHidden(pixels, whole, light) >= 0.6 && logoHidden(pixels, logoContour(logo, largest), light) >= 0.3 && !logoHasBothTones(pixels, largest, light) {
 		recolour(whole, false)
 	}
 	for _, piece := range pieces {

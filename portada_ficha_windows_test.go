@@ -86,6 +86,20 @@ func TestLogoIsTrimmedAndVisibleInBothThemes(t *testing.T) {
 	if got := logoForTheme(outlined, true).pixels; got[0] != 0 || got[(15*60+30)*4] != 255 || got[(36*60+30)*4] > 90 {
 		t.Fatal("only the grey line has to change", got[0], got[(15*60+30)*4], got[(36*60+30)*4])
 	}
+	// The same with a thin white line around the black outline.
+	double := &gameBitmap{width: 60, height: 40, pixels: make([]byte, 60*40*4)}
+	for y := range 40 {
+		for x := range 60 {
+			value := byte(255)
+			if edge := min(min(x, 59-x), min(y, 39-y)); edge >= 1 && edge < 6 {
+				value = 0
+			}
+			copy(double.pixels[(y*60+x)*4:], []byte{value, value, value, 255})
+		}
+	}
+	if logoForTheme(double, true) != double {
+		t.Fatal("a logo with both tones is already readable")
+	}
 	if decodeLogo(testLogo(t, color.NRGBA{200, 40, 40, 255}, image.Rect(0, 0, 200, 100))) != nil || decodeLogo([]byte("no")) != nil {
 		t.Fatal("a picture with a background is not a logo")
 	}
