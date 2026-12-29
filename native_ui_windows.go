@@ -114,7 +114,6 @@ const (
 	idApiID       = 102
 	idApiHash     = 103
 	idPassword    = 104
-	idEpicCode    = 105
 	idSourceChat  = 106
 	idSourceTopic = 107
 )
@@ -293,7 +292,6 @@ type appStatus struct {
 	SteamConnected    bool              `json:"steam_connected"`
 	SteamAuthPending  bool              `json:"steam_auth_pending"`
 	EpicConnected     bool              `json:"epic_connected"`
-	EpicAuthPending   bool              `json:"epic_auth_pending"`
 	ProviderSyncing   bool              `json:"provider_syncing"`
 	ProviderMessages  map[string]string `json:"provider_messages"`
 }
@@ -419,7 +417,6 @@ var (
 	passwordHWND      uintptr
 	phoneHWND         uintptr
 	phoneCodeHWND     uintptr
-	epicCodeHWND      uintptr
 	sourceChatHWND    uintptr
 	sourceTopicHWND   uintptr
 	telegramView      string
@@ -1056,7 +1053,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		passwordHWND = createEdit(hwnd, idPassword, true)
 		phoneHWND = createEdit(hwnd, 110, false)
 		phoneCodeHWND = createEdit(hwnd, 111, false)
-		epicCodeHWND = createEdit(hwnd, idEpicCode, false)
 		promptHWND = createEdit(hwnd, 112, false)
 		sourceChatHWND = createEdit(hwnd, idSourceChat, false)
 		sourceTopicHWND = createEdit(hwnd, idSourceTopic, false)
@@ -1068,7 +1064,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		setCue(passwordHWND, "Contraseña de verificación en dos pasos")
 		setCue(phoneHWND, "Número con prefijo internacional, por ejemplo +34…")
 		setCue(phoneCodeHWND, "Código recibido de Telegram")
-		setCue(epicCodeHWND, "Pega aquí authorizationCode de Epic Games")
 		layoutControls(hwnd)
 		return 0
 	case 0x0024: // WM_GETMINMAXINFO
@@ -1469,22 +1464,11 @@ func layoutControls(hwnd uintptr) {
 	ns.RUnlock()
 	if settingsVisible && telegramView == "" {
 		pShowWindowCtl.Call(searchHWND, swHide)
-		ns.RLock()
-		pending := ns.Status.EpicAuthPending
-		ns.RUnlock()
-		if pending && settingsSource == "epic" && vaultSourceEnabled("epic") && !guideVisible && !identityVisible {
-			x := w / 2
-			pSetWindowPos.Call(epicCodeHWND, 0, uintptr(x), 284, uintptr(w-48-x), 36, swpNoZOrder|swpShow)
-		} else {
-			pShowWindowCtl.Call(epicCodeHWND, swHide)
-		}
 	} else if telegramView == "" && detailGame == nil && themeTransition == nil && ns.Filter != "offers" && ns.Filter != "downloads" {
-		pShowWindowCtl.Call(epicCodeHWND, swHide)
 		pShowWindowCtl.Call(searchHWND, swShow)
 		pSetWindowPos.Call(searchHWND, 0, 271, 84, uintptr(max(260, min(420, w-610))-84), 21, swpNoZOrder|swpShow)
 	} else {
 		pShowWindowCtl.Call(searchHWND, swHide)
-		pShowWindowCtl.Call(epicCodeHWND, swHide)
 	}
 	if telegramView == "source" {
 		x := w/2 - 220
@@ -1571,7 +1555,6 @@ func pollBackend() {
 			oldState, oldCount, oldScan, oldMsgs, oldQR, oldPhoneLogin := ns.Status.State, ns.Status.FileCount, ns.Status.Scanning, ns.Status.ScannedMessages, ns.Status.QRState, ns.Status.PhoneLoginState
 			oldSteam, oldEpic, oldUbi, oldEA, oldProviderSync := ns.Status.SteamCount, ns.Status.EpicCount, ns.Status.UbisoftCount, ns.Status.EACount, ns.Status.ProviderSyncing
 			oldSteamPending, oldSteamConnected := ns.Status.SteamAuthPending, ns.Status.SteamConnected
-			oldEpicPending := ns.Status.EpicAuthPending
 			if ns.Status.Error != st.Error || ns.Status.Topic != st.Topic || ns.Status.Chat != st.Chat || !reflect.DeepEqual(ns.Status.ProviderMessages, st.ProviderMessages) {
 				changed = true
 			}
@@ -1583,7 +1566,7 @@ func pollBackend() {
 				changed = true
 			}
 			ns.LastError = ""
-			if oldState != st.State || oldCount != st.FileCount || oldScan != st.Scanning || oldMsgs != st.ScannedMessages || oldQR != st.QRState || oldPhoneLogin != st.PhoneLoginState || oldSteam != st.SteamCount || oldEpic != st.EpicCount || oldUbi != st.UbisoftCount || oldEA != st.EACount || oldProviderSync != st.ProviderSyncing || oldSteamPending != st.SteamAuthPending || oldSteamConnected != st.SteamConnected || oldEpicPending != st.EpicAuthPending {
+			if oldState != st.State || oldCount != st.FileCount || oldScan != st.Scanning || oldMsgs != st.ScannedMessages || oldQR != st.QRState || oldPhoneLogin != st.PhoneLoginState || oldSteam != st.SteamCount || oldEpic != st.EpicCount || oldUbi != st.UbisoftCount || oldEA != st.EACount || oldProviderSync != st.ProviderSyncing || oldSteamPending != st.SteamAuthPending || oldSteamConnected != st.SteamConnected {
 				changed = true
 			}
 			generationChanged := st.LibraryGeneration != lastGeneration
@@ -2181,17 +2164,7 @@ func handleClick(x, y int, dbl bool) {
 					setActionResult(err, "Diagnóstico de Ubisoft abierto en el Bloc de notas")
 				}()
 			case "epic_connect":
-				go actionPost("/api/providers/epic/connect", map[string]any{}, "Epic abierto: copia authorizationCode y pégalo en la aplicación")
-			case "epic_submit":
-				code := strings.TrimSpace(getWindowText(epicCodeHWND))
-				go func() {
-					var out map[string]any
-					err := apiPost("/api/providers/epic/complete", map[string]any{"code": code}, &out)
-					if err == nil {
-						setWindowText(epicCodeHWND, "")
-					}
-					setActionResult(err, "Epic Games conectado; sincronizando biblioteca…")
-				}()
+				go connectEpic()
 			case "retry":
 				go actionPost("/api/retry", map[string]any{"clear_chat": false}, "Reintentando conexión…")
 			case "reselect":

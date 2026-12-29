@@ -45,7 +45,7 @@ from telethon import TelegramClient, errors, events
 import qrcode
 
 APP_NAME = "TelegramFileDownloader"
-APP_VERSION = "4.212.0"
+APP_VERSION = "4.213.0"
 DEFAULT_TELEGRAM_CHAT = "@connectel_telegram"
 DEFAULT_TELEGRAM_TOPIC = "juegos"
 TELEGRAM_GENERAL_TOPIC_ID = 1
@@ -5571,7 +5571,6 @@ class TelegramBackend:
         self.epic_connected = bool(load_epic_session().get("refresh_token"))
         self.server_port = None
         self.steam_auth_pending = False
-        self.epic_auth_pending = False
         self.thread.start()
         self.ready.wait(10)
         self.submit(self.initialize())
@@ -6743,27 +6742,14 @@ class TelegramBackend:
         # Epic validates redirect domains per OAuth client. A localhost callback is
         # rejected for the launcher client, so we intentionally do NOT send a
         # custom redirectUrl. The official endpoint returns JSON containing an
-        # authorizationCode; the user pastes that one-time code back into the
-        # native app. No password or browser cookie is read by Telegram Vault.
+        # authorizationCode, which the native login window hands back to
+        # complete_epic_auth. No password or browser cookie is read by Connectel.
         inner = (
             "https://www.epicgames.com/id/api/redirect?"
             + urlencode({"clientId": EPIC_CLIENT_ID, "responseType": "code"})
         )
         login_url = "https://www.epicgames.com/id/login?" + urlencode({"lang": "es", "redirectUrl": inner})
-        with self.state_lock:
-            self.epic_auth_pending = True
-            self.provider_messages["epic"] = (
-                "Epic: copia el valor authorizationCode de la página abierta y pégalo en Connectel."
-            )
-        if os.name == "nt":
-            os.startfile(login_url)  # type: ignore[attr-defined]
-        else:
-            subprocess.Popen(["xdg-open", login_url])
-        return {
-            "ok": True,
-            "needs_code": True,
-            "message": "Epic abierto. Copia authorizationCode y pégalo en la aplicación.",
-        }
+        return {"ok": True, "login_url": login_url}
 
     @staticmethod
     def _parse_epic_authorization_code(value):
@@ -6816,10 +6802,10 @@ class TelegramBackend:
             if "corrective_action_required" in detail:
                 raise RuntimeError(
                     "Epic requiere completar una acción en su web (por ejemplo aceptar su política). "
-                    "Complétala, pulsa 'Abrir Epic otra vez' y copia un código nuevo."
+                    "Complétala y pulsa Conectar Epic otra vez."
                 ) from exc
             raise RuntimeError(
-                f"Epic rechazó el código ({exc.code}). Genera uno nuevo y vuelve a pegarlo."
+                f"Epic rechazó el código ({exc.code}). Pulsa Conectar Epic otra vez."
             ) from exc
 
         refresh = data.get("refresh_token")
@@ -6827,7 +6813,6 @@ class TelegramBackend:
             raise RuntimeError("Epic no devolvió un refresh token.")
         save_epic_session({"refresh_token": refresh, "account_id": data.get("account_id")})
         with self.state_lock:
-            self.epic_auth_pending = False
             self.epic_connected = True
             self.provider_messages["epic"] = "Epic conectado; sincronizando biblioteca…"
         self.start_provider_refresh()
@@ -6868,7 +6853,6 @@ class TelegramBackend:
                 "ubisoft_count": len(self.provider_games.get("ubisoft", [])),
                 "ea_count": len(self.provider_games.get("ea", [])),
                 "epic_connected": self.epic_connected,
-                "epic_auth_pending": self.epic_auth_pending,
                 "provider_syncing": self.provider_syncing,
                 "provider_messages": dict(self.provider_messages),
             }

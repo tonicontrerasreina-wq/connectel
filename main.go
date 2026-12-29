@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	appVersion     = "4.212.0"
+	appVersion     = "4.213.0"
 	runtimeVersion = "py3119-v2"
 )
 
@@ -127,6 +127,10 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--watch-playtime" {
 		runPlaytimeWatcher()
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--epic-login" {
+		runEpicLoginWindow(os.Args[2], os.Args[3])
 		return
 	}
 	if len(os.Args) == 4 && os.Args[1] == "--track-playtime" {

@@ -579,7 +579,7 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 	instructions := map[string]string{
 		"telegram":  "Inicia sesión con tu QR; no hace falta Telegram Desktop. Connectel viene preparado para @connectel_telegram · tema juegos. Cada persona usa su propia sesión de Telegram.",
 		"steam":     "Abre Steam e inicia sesión en tu cuenta. Vault detecta la instalación y consulta los datos de la biblioteca disponibles.",
-		"epic":      "Inicia sesión en la página de Epic. Cuando se abra la página con el código, copia el valor de authorizationCode sin las comillas. Pégalo aquí y pulsa Confirmar código de Epic.",
+		"epic":      "Pulsa el botón e inicia sesión en la ventana de Epic. Se cierra sola y tu biblioteca se sincroniza.",
 		"ubisoft":   "Abre Ubisoft Connect, inicia sesión y entra en Biblioteca. Después pulsa Actualizar biblioteca.",
 		"ea":        "Abre EA app con tu cuenta y pulsa Sincronizar EA app. Deja que EA cargue su biblioteca.",
 		"microsoft": "Instala tus videojuegos desde Microsoft Store o Xbox en Windows. Vault detecta las instalaciones compatibles.",
@@ -615,10 +615,6 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 				label = "Reconectar Epic"
 			}
 			button(label, "epic_connect", true)
-			if st.EpicAuthPending {
-				y += 44
-				button("Confirmar código de Epic", "epic_submit", true)
-			}
 		case "ubisoft":
 			button("Actualizar biblioteca de Ubisoft", "refresh", true)
 			button("Diagnóstico Ubisoft", "ubisoft_diagnostic", false)

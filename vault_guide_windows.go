@@ -25,10 +25,8 @@ var vaultGuides = map[string]vaultGuide{
 	}},
 	"epic": {"Descargar Epic Games", "https://store.epicgames.com/es-ES/download", []string{
 		"Instala Epic Games Launcher e inicia sesión con la cuenta que tiene tus juegos.",
-		"En Ajustes, activa Epic Games y pulsa Conectar Epic. Inicia sesión en la página oficial que se abre.",
-		"La página mostrará un texto con authorizationCode. Copia solo el código que aparece después de los dos puntos, sin comillas.",
-		"Vuelve a Connectel, pega el código en el campo y pulsa Confirmar código de Epic.",
-		"Espera a que se sincronice la biblioteca. Si el código caduca, pulsa Conectar Epic y obtén otro.",
+		"En Ajustes, activa Epic Games y pulsa Conectar Epic. Inicia sesión en la ventana oficial que se abre.",
+		"La ventana se cierra sola. Espera a que se sincronice la biblioteca.",
 	}},
 	"folders": {"", "", []string{
 		"Abre Ajustes → Carpetas de juegos. Pulsa Cambiar junto a la ubicación que quieras configurar.",
@@ -66,7 +64,7 @@ var vaultGuides = map[string]vaultGuide{
 var vaultGuidesEnglish = map[string][]string{
 	"telegram":  {"Enable Telegram in Settings. You can reuse an existing Connectel session on this PC.", "Sign in at my.telegram.org, open API development tools and create an application to get your API ID and API hash.", "Select Connect Telegram, save those details and scan the QR code in Telegram → Settings → Devices.", "Under Choose chat and topic, enter their exact names. Link the native download engine from Settings if desired."},
 	"steam":     {"Install Steam and sign in with the account that owns your games.", "Enable Steam in Connectel and select Detect Steam. You can then refresh the library.", "Connectel uses your available account library and local Steam data."},
-	"epic":      {"Install Epic Games Launcher and sign in to your library account.", "Enable Epic in Connectel, select Connect Epic and authorize access on the official page.", "Copy only the authorizationCode value, return to Settings, paste it into the field and select Confirm Epic code."},
+	"epic":      {"Install Epic Games Launcher and sign in to your library account.", "Enable Epic in Connectel, select Connect Epic and sign in on the official window.", "The window closes by itself. Wait for your library to sync."},
 	"ubisoft":   {"Install Ubisoft Connect PC and sign in.", "Open Library in Ubisoft Connect so the client updates its local data.", "Enable Ubisoft in Connectel and refresh the library. If games are missing, open Ubisoft diagnostics."},
 	"ea":        {"Install EA app, sign in and wait for your library to load.", "Enable EA in Connectel and select Sync EA app.", "If a game is missing, reopen the EA app library and check EA diagnostics in Connectel."},
 	"microsoft": {"Open Microsoft Store or Xbox on Windows and sign in to your Microsoft account.", "Install the games you want to detect and enable Microsoft Store in Connectel.", "Refresh the library. Detection uses compatible games installed on this PC."},
