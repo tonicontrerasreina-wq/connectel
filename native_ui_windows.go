@@ -117,7 +117,6 @@ const (
 	idEpicCode    = 105
 	idSourceChat  = 106
 	idSourceTopic = 107
-	idAdminSearch = 113
 )
 
 var (
@@ -893,8 +892,8 @@ func runNativeWindow() error {
 	defer runtime.UnlockOSThread()
 	vaultPrefs = loadVaultPreferences(vaultPreferencesPath())
 	loadNotifications()
-	updateAdminSharing()
-	loadAdminChanges()
+	updateRemoteSharing()
+	loadRemoteChanges()
 	updateLocalLocations(vaultPrefs)
 	if cached := loadStartupLibrary(); len(cached) > 0 {
 		seedNotificationsFromCachedGames(cached)
@@ -955,7 +954,7 @@ func runNativeWindow() error {
 	go pollBackend()
 	go pollDownloadJobs()
 	go pollGamepad()
-	go pollAdmin()
+	go pollRemote()
 
 	var m msg
 	for {
@@ -1059,16 +1058,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		phoneCodeHWND = createEdit(hwnd, 111, false)
 		epicCodeHWND = createEdit(hwnd, idEpicCode, false)
 		promptHWND = createEdit(hwnd, 112, false)
-		adminSearchHWND = createEdit(hwnd, idAdminSearch, false)
-		adminNameHWND = createEdit(hwnd, 114, false)
-		adminAboutHWND = createTextBox(hwnd, 115)
-		adminMessageHWND = createEdit(hwnd, 116, false)
-		adminShelfHWND = createEdit(hwnd, 117, false)
-		for edit, limit := range map[uintptr]uintptr{adminNameHWND: 120, adminAboutHWND: adminAboutMax, adminMessageHWND: 160, adminShelfHWND: 40} {
-			pSendMessageW.Call(edit, 0xC5, limit, 0) // EM_LIMITTEXT
-		}
-		setCue(adminSearchHWND, "Buscar un juego…")
-		setCue(adminShelfHWND, "Descubrir")
 		sourceChatHWND = createEdit(hwnd, idSourceChat, false)
 		sourceTopicHWND = createEdit(hwnd, idSourceTopic, false)
 		setCue(sourceChatHWND, "@usuario o enlace público t.me")
@@ -1122,10 +1111,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	case wmCommand:
 		id := int(wparam & 0xffff)
 		code := int((wparam >> 16) & 0xffff)
-		if id == idAdminSearch && code == enChange {
-			adminPanel.query, adminPanel.left.scroll, adminPanel.right.scroll = getWindowText(adminSearchHWND), 0, 0
-			pInvalidateRect.Call(hwnd, 0, 0)
-		}
 		if id == idSearch && code == enChange {
 			scrollAnimating = false
 			ns.Lock()
@@ -1136,12 +1121,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 	case wmMouseWheel:
-		if adminPanel.open {
-			if namePrompt.accept == nil {
-				scrollAdmin(int(int16((wparam >> 16) & 0xffff)))
-			}
-			return 0
-		}
 		if notificationPanelOpen && inRect(int(glassMouse.X), int(glassMouse.Y), notificationPanelBounds) {
 			delta := int(int16((wparam >> 16) & 0xffff))
 			if delta > 0 { notificationScroll = max(0, notificationScroll-1) }
@@ -1267,7 +1246,6 @@ func windowProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		handleClick(x, y, true)
 		return 0
 	case wmAppRefresh:
-		runAdminResults()
 		if telegramView == "auth" {
 			ns.RLock()
 			st := ns.Status
@@ -1443,21 +1421,11 @@ func createEdit(parent uintptr, id int, password bool) uintptr {
 		style |= esPassword
 	}
 	edge := uintptr(wsExClientEdge)
-	if id == idSearch || id >= idAdminSearch {
+	if id == idSearch {
 		edge = 0
 	}
 	h, _, _ := pCreateWindowExW.Call(edge, uintptr(unsafe.Pointer(utf16("EDIT"))), uintptr(unsafe.Pointer(utf16(""))), style,
 		0, 0, 100, 32, parent, uintptr(id), 0, 0)
-	pSendMessageW.Call(h, wmSetFont, fontBody, 1)
-	pShowWindowCtl.Call(h, swHide)
-	return h
-}
-
-// createTextBox is an edit of several lines.
-func createTextBox(parent uintptr, id int) uintptr {
-	const multiline, autoScroll = 0x4, 0x40
-	h, _, _ := pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(utf16("EDIT"))), uintptr(unsafe.Pointer(utf16(""))),
-		uintptr(wsChild|wsTabStop|multiline|autoScroll), 0, 0, 100, 32, parent, uintptr(id), 0, 0)
 	pSendMessageW.Call(h, wmSetFont, fontBody, 1)
 	pShowWindowCtl.Call(h, swHide)
 	return h
@@ -1485,9 +1453,6 @@ func layoutControls(hwnd uintptr) {
 	pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
 	w := int(rc.Right - rc.Left)
 	layoutNamePrompt(w)
-	if layoutAdmin(w, int(rc.Bottom)) {
-		return
-	}
 	if identityVisible && settingsVisible && telegramView == "" {
 		left := w/2 - 228
 		pSetWindowPos.Call(brandNameHWND, 0, uintptr(left), 218, 456, 36, swpNoZOrder|swpShow)
@@ -1768,7 +1733,7 @@ func newlyDetectedGameFolders(previous, current []gameFolder) []gameFolder {
 		if _, ok := seen[key]; ok {
 			continue
 		}
-		if removedByAdmin(game) {
+		if removedRemotely(game) {
 			continue
 		}
 		seen[key] = struct{}{}
@@ -1970,10 +1935,6 @@ func runQuickHit(h hitRect) {
 
 func handleClick(x, y int, dbl bool) {
 	if handleNamePromptClick(x, y) {
-		return
-	}
-	if adminPanel.open {
-		handleAdminClick(x, y, dbl)
 		return
 	}
 	if handleNotificationClick(x, y) {
@@ -2589,11 +2550,9 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	saved, _, _ := pSaveDC.Call(mem)
 	pIntersectClipRect.Call(mem, uintptr(dirty.Left), uintptr(dirty.Top), uintptr(dirty.Right), uintptr(dirty.Bottom))
 	defer pRestoreDC.Call(mem, saved)
-	followAdminChanges()
+	followRemoteChanges()
 	glassFrame++
-	if adminPanel.open {
-		ambient.target = ""
-	} else if detailGame != nil {
+	if detailGame != nil {
 		ambient.target = gameCover(*detailGame)
 	} else if settingsVisible || telegramView != "" {
 		ambient.target = ""
@@ -2631,8 +2590,6 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	}
 
 	switch {
-	case adminPanel.open:
-		drawAdminPanel(mem, w, h)
 	case detailGame != nil:
 		drawGameDetails(mem, w, h)
 	case telegramView == "source":
@@ -2669,9 +2626,7 @@ func drawWindow(hwnd, hdc uintptr, dirty rect) {
 	drawControlClick(mem)
 	glassMouse = mouse
 	notificationSuppressBackgroundHover = false
-	if !adminPanel.open {
-		drawNotificationCenter(mem, w, h)
-	}
+	drawNotificationCenter(mem, w, h)
 	if themeTransition != nil && themeTransition.width == w && themeTransition.height == h {
 		t := math.Min(1, time.Since(themeTransitionStart).Seconds()/0.42)
 		t = 1 - math.Pow(1-t, 3)
@@ -2877,7 +2832,7 @@ func drawLibrary(hdc uintptr, w, h int, st appStatus) {
 		}
 	}
 	if currentGame == "" {
-		top += drawAdminMessage(hdc, top, w)
+		top += drawRemoteMessage(hdc, top, w)
 	}
 	availW := w - sidebarW - 48
 	cardW := 243

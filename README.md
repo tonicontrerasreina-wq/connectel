@@ -2,9 +2,9 @@
 
 Aplicación de biblioteca y lanzamiento de juegos para Windows 11 x64. La interfaz es Win32 escrita en Go; el motor de Telegram y los proveedores de biblioteca se ejecutan en Python integrado. Los datos del usuario permanecen en `%LOCALAPPDATA%\TelegramFileDownloader`.
 
-## Panel de administrador y privacidad
+## Cambios del administrador y privacidad
 
-Si la persona no lo rechaza en el aviso de la biblioteca, Connectel envía al servidor del administrador (carpeta `servidor`) un identificador aleatorio, el nombre visible de Telegram, la versión y los juegos de cada plataforma, y con ello se sabe cuándo está conectada. No se envía nada antes de cerrar el aviso. Se desactiva en Ajustes > Privacidad, y entonces los datos se borran del servidor; también se borran tras 90 días sin conexión. Los cambios del administrador van firmados con Ed25519; cada PC suyo tiene su propia llave privada, que no sale de él (`scripts/crear_llave_admin.ps1`).
+Si la persona no lo rechaza en el aviso de la biblioteca, Connectel envía al servidor del administrador un identificador aleatorio, el nombre visible de Telegram, la versión y los juegos de cada plataforma, y con ello se sabe cuándo está conectada. No se envía nada antes de cerrar el aviso. Se desactiva en Ajustes > Privacidad, y entonces los datos se borran del servidor; también se borran tras 90 días sin conexión. Esta aplicación no tiene panel ni contraseña de administrador: solo recibe cambios firmados con Ed25519 y comprueba la firma.
 
 ## Instalar
 

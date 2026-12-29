@@ -425,7 +425,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 			}
 		}
 		ns.RUnlock()
-		m = withAdminEdit(g, m)
+		m = withRemoteEdit(g, m)
 	}
 	trailer := findGameTrailer(g, m)
 	if ready && m.Description != "" {
@@ -810,7 +810,7 @@ func drawGameDetails(hdc uintptr, w, h int) {
 }
 
 func gameCover(g gameFolder) string {
-	if cover := adminGameEdit(gameGroupingKey(g)).Cover; cover != "" {
+	if cover := remoteGameEdit(gameGroupingKey(g)).Cover; cover != "" {
 		return cover
 	}
 	return originalGameCover(g)

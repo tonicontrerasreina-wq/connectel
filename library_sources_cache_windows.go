@@ -24,7 +24,7 @@ func visibleLibrarySources(source []gameFolder) []gameFolder {
 	c.counts = make(map[string]int)
 	c.filtered = make([]gameFolder, 0, len(source))
 	for _, g := range source {
-		if vaultSourceEnabled(g.Source) && !hiddenTab(g.Source) && !removedByAdmin(g) {
+		if vaultSourceEnabled(g.Source) && !hiddenTab(g.Source) && !removedRemotely(g) {
 			c.filtered = append(c.filtered, g)
 		}
 	}

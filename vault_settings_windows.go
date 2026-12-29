@@ -42,7 +42,7 @@ type vaultPreferences struct {
 	CollectionsOpen         bool                         `json:"collections_open,omitempty"`
 	PinnedEntries           []string                     `json:"pinned_entries,omitempty"`
 	PrivacyNoticeSeen       bool                         `json:"privacy_notice_seen,omitempty"`
-	HideFromAdmin           bool                         `json:"hide_from_admin,omitempty"`
+	HideFromServer           bool                         `json:"hide_from_admin,omitempty"`
 	ClosedMessage           string                       `json:"closed_message,omitempty"`
 }
 
@@ -502,7 +502,7 @@ func drawVaultSettings(hdc uintptr, w, h int, st appStatus) {
 		drawSettingsButton(hdc, rect{row.Right - 100, y + 5, row.Right - 4, y + 41}, label, "vault_toggle_"+source, on)
 	}
 	activity := rect{left + 10, 508, split - 10, 548}
-	if adminServerURL != "" {
+	if remoteServerURL != "" {
 		activity.Right = (left+split)/2 - 4
 		drawSettingsButton(hdc, rect{activity.Right + 8, 508, split - 10, 548}, "Privacidad", "vault_privacy", settingsSource == "privacy")
 	}

@@ -99,7 +99,7 @@ func readCleanTitle(name string) string {
 // Keep the Telegram identifier intact for downloads and local-folder lookup;
 // clean only the title presented to the user when a release tag is present.
 func gameDisplayName(g gameFolder) string {
-	if name := adminGameEdit(gameGroupingKey(g)).Name; name != "" {
+	if name := remoteGameEdit(gameGroupingKey(g)).Name; name != "" {
 		return name
 	}
 	return originalDisplayName(g)
@@ -1000,8 +1000,8 @@ func fetchGameMetadata(ctx context.Context, g gameFolder) gameMetadata {
 }
 func cachedGameMetadata(g gameFolder) (gameMetadata, bool) {
 	m, ok := originalGameMetadata(g)
-	m = withAdminEdit(g, m)
-	return m, ok || adminGameEdit(gameGroupingKey(g)).Description != ""
+	m = withRemoteEdit(g, m)
+	return m, ok || remoteGameEdit(gameGroupingKey(g)).Description != ""
 }
 
 func originalGameMetadata(g gameFolder) (gameMetadata, bool) {

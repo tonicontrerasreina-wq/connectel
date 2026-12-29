@@ -4,7 +4,6 @@ package main
 
 import (
 	"strings"
-	"time"
 	"unsafe"
 )
 
@@ -179,7 +178,7 @@ func detailKey() string { return gameGroupingKey(*detailGame) }
 func onLibraryGrid() bool {
 	ns.RLock()
 	defer ns.RUnlock()
-	return !adminPanel.open && detailGame == nil && !settingsVisible && telegramView == "" && ns.CurrentGame == "" && ns.Filter != "downloads"
+	return detailGame == nil && !settingsVisible && telegramView == "" && ns.CurrentGame == "" && ns.Filter != "downloads"
 }
 
 // goBack closes what is in front, or returns to the whole library.
@@ -187,8 +186,6 @@ func goBack() bool {
 	switch {
 	case namePrompt.accept != nil:
 		closeNamePrompt()
-	case adminPanel.open:
-		closeAdminPanel()
 	case sortMenuOpen:
 		sortMenuOpen = false
 	case cardMenu.open:
@@ -222,7 +219,7 @@ func navigate(action string) {
 		moveCardMenu(action)
 		return
 	}
-	if adminPanel.open || namePrompt.accept != nil || sortMenuOpen || notificationPanelOpen {
+	if namePrompt.accept != nil || sortMenuOpen || notificationPanelOpen {
 		return
 	}
 	dx, dy := map[string]int{"left": -1, "right": 1}[action], map[string]int{"up": -1, "down": 1}[action]
@@ -330,13 +327,6 @@ func handleShortcut(hwnd uintptr, m *msg) bool {
 			closeNamePrompt()
 		}
 		return key == 0x0d || key == 0x1b
-	}
-	if adminShortcut(key, repeated, ctrl, keyDown(0x10), keyDown(0x12), time.Now()) {
-		askAdminPassword()
-		return true
-	}
-	if adminPanel.open {
-		return key == 0x1b && goBack()
 	}
 	if telegramView != "" {
 		return false

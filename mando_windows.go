@@ -298,7 +298,7 @@ func handlePad(index int, sony bool) {
 	case action == "back":
 		goBack()
 	case action == "previous" || action == "next":
-		if namePrompt.accept == nil && !adminPanel.open {
+		if namePrompt.accept == nil {
 			leavePages()
 			nextLibraryTab(map[string]int{"previous": -1, "next": 1}[action])
 		}
@@ -310,7 +310,7 @@ func handlePad(index int, sony bool) {
 
 // drawPadHint reminds the buttons for a while after using the pad.
 func drawPadHint(hdc uintptr, w, h int) {
-	if !time.Now().Before(padHint.until) || telegramView != "" || settingsVisible || adminPanel.open {
+	if !time.Now().Before(padHint.until) || telegramView != "" || settingsVisible {
 		return
 	}
 	names := []string{"A", "X", "Y", "B", "LB / RB"}

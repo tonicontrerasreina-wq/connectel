@@ -229,7 +229,7 @@ func disposeShelf() {
 }
 
 func showsShelf(filter, query string, games int) bool {
-	return !adminPolicyNow().Screens.HideShelf && !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
+	return !remotePolicyNow().Screens.HideShelf && !vaultPrefs.GridView && query == "" && filter != "downloads" && filter != filterHidden && games >= 3
 }
 
 // discoverable tells whether a game can be obtained but is not on this PC yet.
@@ -1016,4 +1016,4 @@ func downloadDetail(job downloadJob) string {
 	return detail
 }
 
-func discoverTitle() string { return nonEmpty(adminPolicyNow().Screens.ShelfTitle, "Descubrir") }
+func discoverTitle() string { return nonEmpty(remotePolicyNow().Screens.ShelfTitle, "Descubrir") }

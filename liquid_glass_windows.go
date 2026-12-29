@@ -434,7 +434,7 @@ func glassMouseMove(hwnd uintptr, x, y int) {
 		glassChanged = time.Now()
 		animateGlass(hwnd)
 	}
-	if settingsVisible || adminPanel.open {
+	if settingsVisible {
 		// Their panels are lit everywhere, not only over a button.
 		glassMoved = time.Now()
 		animateGlass(hwnd)
